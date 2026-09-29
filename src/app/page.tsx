@@ -10,22 +10,24 @@ import { PdfDocumentReader } from '@/components/books/PdfDocumentReader';
 import { GSAPReadingExperience } from '@/components/books/GSAPReadingExperience';
 import { KineticBookTrailer } from '@/components/books/KineticBookTrailer';
 import { ArchivalFlourish } from '@/components/books/ArchivalFlourish';
+import { BookPurchaseModal } from '@/components/books/BookPurchaseModal';
+import { PersonalBookshelfDrawer } from '@/components/books/PersonalBookshelfDrawer';
 import anime from '@/lib/anime';
-import { formatCount } from '@/utils/format';
 import {
   BookOpen,
   Search,
   CheckCircle2,
-  Sliders,
   X,
   ArrowUp,
   RotateCcw,
   Compass,
   Library,
-  Feather,
   Sparkles,
   BookMarked,
   FileText,
+  ShoppingBag,
+  Bookmark,
+  Star,
 } from 'lucide-react';
 
 export default function HomePage() {
@@ -35,29 +37,54 @@ export default function HomePage() {
   const [isSampleOpen, setIsSampleOpen] = useState(false);
   const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
   const [isPdfOpen, setIsPdfOpen] = useState(false);
+  const [purchaseBook, setPurchaseBook] = useState<BookItem | null>(null);
+  const [isPurchaseOpen, setIsPurchaseOpen] = useState(false);
+  const [isBookshelfOpen, setIsBookshelfOpen] = useState(false);
+  const [bookshelf, setBookshelf] = useState<BookItem[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [books, setBooks] = useState<BookItem[]>(REAL_CURATED_BOOKS);
   const [isSearching, setIsSearching] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const categories = [
     'All',
     'Sci-Fi',
-    'Literary Fiction',
     'Classic Literature',
     'Philosophy',
     'Mystery',
+    'Fantasy',
+    'History',
+    'Psychology',
+    'Adventure',
+    'Literary Fiction',
   ];
+
+  // Load user's saved bookshelf on mount
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('bibliotheca_my_bookshelf');
+        if (stored) {
+          setBookshelf(JSON.parse(stored));
+        }
+      } catch (err) {
+        console.error('Failed to load bookshelf from storage:', err);
+      }
+    }
+  }, []);
 
   // Live Open Library search and category updates
   useEffect(() => {
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+    setPage(1);
 
     if (searchQuery.trim() !== '') {
       setIsSearching(true);
       searchTimeoutRef.current = setTimeout(async () => {
         try {
-          const results = await searchOpenLibrary(searchQuery, 20);
+          const results = await searchOpenLibrary(searchQuery, 24, 1);
           if (results.length > 0) {
             setBooks(results);
           }
@@ -74,13 +101,17 @@ export default function HomePage() {
       setIsSearching(true);
       const subjectMap: Record<string, string> = {
         'Sci-Fi': 'science_fiction',
-        'Literary Fiction': 'classic_literature',
         'Classic Literature': 'classic_literature',
         'Philosophy': 'philosophy',
         'Mystery': 'mystery',
+        'Fantasy': 'fantasy',
+        'History': 'history',
+        'Psychology': 'psychology',
+        'Adventure': 'adventure',
+        'Literary Fiction': 'fiction',
       };
       const subject = subjectMap[selectedCategory] || selectedCategory.toLowerCase();
-      fetchBooksBySubject(subject, 18)
+      fetchBooksBySubject(subject, 24, 0)
         .then((fetched) => {
           if (fetched && fetched.length > 0) {
             setBooks(fetched);
@@ -98,6 +129,71 @@ export default function HomePage() {
       if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     };
   }, [searchQuery, selectedCategory]);
+
+  // Load more books function (paging through Open Library or curated archive)
+  const handleLoadMore = async () => {
+    setIsLoadingMore(true);
+    const nextPage = page + 1;
+    try {
+      if (searchQuery.trim() !== '') {
+        const moreResults = await searchOpenLibrary(searchQuery, 24, nextPage);
+        if (moreResults.length > 0) {
+          setBooks((prev) => {
+            const ids = new Set(prev.map((b) => b.id));
+            const newBooks = moreResults.filter((b) => !ids.has(b.id));
+            return [...prev, ...newBooks];
+          });
+          setPage(nextPage);
+          setToastMessage(`Loaded ${moreResults.length} more volumes for "${searchQuery}"`);
+        } else {
+          setToastMessage('No additional volumes found for this search.');
+        }
+      } else if (selectedCategory === 'All') {
+        // Fetch diverse subjects from Open Library
+        const extraSubjects = ['fantasy', 'history', 'adventure', 'biography', 'science_fiction'];
+        const randomSubject = extraSubjects[nextPage % extraSubjects.length];
+        const fetched = await fetchBooksBySubject(randomSubject, 24, (nextPage - 1) * 24);
+        if (fetched.length > 0) {
+          setBooks((prev) => {
+            const ids = new Set(prev.map((b) => b.id));
+            const newBooks = fetched.filter((b) => !ids.has(b.id));
+            return [...prev, ...newBooks];
+          });
+          setPage(nextPage);
+          setToastMessage(`Cataloged 24 additional volumes from Open Library`);
+        }
+      } else {
+        const subjectMap: Record<string, string> = {
+          'Sci-Fi': 'science_fiction',
+          'Classic Literature': 'classic_literature',
+          'Philosophy': 'philosophy',
+          'Mystery': 'mystery',
+          'Fantasy': 'fantasy',
+          'History': 'history',
+          'Psychology': 'psychology',
+          'Adventure': 'adventure',
+          'Literary Fiction': 'fiction',
+        };
+        const subject = subjectMap[selectedCategory] || selectedCategory.toLowerCase();
+        const offset = (nextPage - 1) * 24;
+        const fetched = await fetchBooksBySubject(subject, 24, offset);
+        if (fetched.length > 0) {
+          setBooks((prev) => {
+            const ids = new Set(prev.map((b) => b.id));
+            const newBooks = fetched.filter((b) => !ids.has(b.id));
+            return [...prev, ...newBooks];
+          });
+          setPage(nextPage);
+          setToastMessage(`Loaded 24 more ${selectedCategory} volumes`);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load more books:', err);
+    } finally {
+      setIsLoadingMore(false);
+      setTimeout(() => setToastMessage(null), 3000);
+    }
+  };
 
   // Dynamic category counts
   const categoryCounts = useMemo(() => {
@@ -119,19 +215,44 @@ export default function HomePage() {
     setIsPdfOpen(true);
   };
 
+  const handleOpenPurchase = (book: BookItem) => {
+    setIsSampleOpen(false);
+    setPurchaseBook(book);
+    setIsPurchaseOpen(true);
+  };
+
   const handleOpen3DVolume = (book: BookItem) => {
     setIsPdfOpen(false);
     setIsSampleOpen(false);
+    setIsPurchaseOpen(false);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
+  };
+
+  const handleRemoveFromBookshelf = (id: string) => {
+    const updated = bookshelf.filter((b) => b.id !== id);
+    setBookshelf(updated);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('bibliotheca_my_bookshelf', JSON.stringify(updated));
+    }
+    setToastMessage('Volume removed from your bookshelf.');
+    setTimeout(() => setToastMessage(null), 2500);
+  };
+
+  const handleAddedToLibrary = (book: BookItem) => {
+    if (!bookshelf.some((b) => b.id === book.id)) {
+      setBookshelf((prev) => [...prev, book]);
+    }
+    setToastMessage(`"${book.title}" added to your personal bookshelf!`);
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   const handleRandomVolume = () => {
     const randomIndex = Math.floor(Math.random() * books.length);
     const chosen = books[randomIndex] || books[0];
     handleOpenPdf(chosen);
-    setToastMessage(`Opening archival PDF: "${chosen.title}" by ${chosen.author}`);
+    setToastMessage(`Opening archival volume: "${chosen.title}" by ${chosen.author}`);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
@@ -154,8 +275,8 @@ export default function HomePage() {
         translateY: [20, 0],
         opacity: [0, 1],
         scale: [0.98, 1],
-        delay: anime.stagger(40, { start: 10 }),
-        duration: 500,
+        delay: anime.stagger(30, { start: 10 }),
+        duration: 450,
         easing: 'easeOutExpo',
       });
     }
@@ -174,7 +295,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Floating Island Navigation (Bespoke Editorial Architecture) */}
+      {/* Floating Island Navigation */}
       <header className="fixed top-3 sm:top-5 left-0 right-0 z-50 px-3 sm:px-6 pointer-events-none">
         <div className="max-w-6xl mx-auto h-14 sm:h-16 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-4 rounded-full border border-neutral-800/80 bg-[#090807]/90 backdrop-blur-2xl shadow-2xl pointer-events-auto ring-1 ring-white/5">
           {/* Brand Mark */}
@@ -186,8 +307,8 @@ export default function HomePage() {
               <span className="font-serif font-semibold tracking-[0.14em] text-sm sm:text-base md:text-lg text-[#f4efe6]">
                 BIBLIOTHECA <span className="font-mono font-medium text-amber-400 text-[10px] sm:text-xs tracking-widest px-1.5 py-0.5 rounded-full bg-amber-400/10 border border-amber-400/20">3D</span>
               </span>
-              <span className="text-[10px] text-neutral-500 font-mono hidden md:inline tracking-widest uppercase">
-                Open Library
+              <span className="text-[10px] text-neutral-500 font-mono hidden lg:inline tracking-widest uppercase">
+                1000s of Books
               </span>
             </div>
           </div>
@@ -199,7 +320,7 @@ export default function HomePage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Open Library (Dune, Orwell, Austen...)"
+              placeholder="Search 1,000s of books (Dune, Orwell, Kafka, Tolstoy...)"
               className="w-full pl-9 pr-8 py-1.5 sm:py-2 rounded-full bg-neutral-900/90 border border-neutral-800 text-xs sm:text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-amber-400/60 focus:ring-1 focus:ring-amber-400/30 transition-all font-sans"
             />
             {isSearching && (
@@ -217,15 +338,30 @@ export default function HomePage() {
             )}
           </div>
 
-          {/* Quick Action Button: Random Archival Volume */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Quick Actions: My Bookshelf & Random Archival Volume */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* My Bookshelf Drawer Trigger */}
+            <button
+              onClick={() => setIsBookshelfOpen(true)}
+              className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-300 hover:text-white border border-neutral-700/80 text-xs font-mono transition-all cursor-pointer shadow-sm"
+              title="View your acquired personal library"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden md:inline">My Bookshelf</span>
+              {bookshelf.length > 0 && (
+                <span className="w-4 h-4 rounded-full bg-amber-400 text-neutral-950 font-bold text-[10px] flex items-center justify-center">
+                  {bookshelf.length}
+                </span>
+              )}
+            </button>
+
+            {/* Random Volume Button */}
             <button
               onClick={handleRandomVolume}
-              className="group inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-400/15 hover:bg-amber-400/25 active:scale-95 text-amber-300 font-medium transition-all border border-amber-400/30 cursor-pointer text-xs"
+              className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-400/15 hover:bg-amber-400/25 active:scale-95 text-amber-300 font-medium transition-all border border-amber-400/30 cursor-pointer text-xs"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Random Volume</span>
-              <span className="sm:hidden">Random</span>
+              <span className="hidden sm:inline">Random</span>
             </button>
           </div>
         </div>
@@ -246,15 +382,15 @@ export default function HomePage() {
         <div className="animate-marquee whitespace-nowrap flex items-center gap-12 text-xs font-mono uppercase tracking-[0.25em] text-neutral-400">
           <span className="flex items-center gap-2.5">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Nobel Prize in Literature
+            1,000s of Authentic Editions to Read &amp; Buy
           </span>
           <span className="flex items-center gap-2.5">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Pulitzer Prize in Letters
+            Collector Clothbound &amp; Hardcover Volumes
           </span>
           <span className="flex items-center gap-2.5">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Hugo &amp; Nebula Laureates
+            Nobel Prize &amp; Pulitzer Laureates
           </span>
           <span className="flex items-center gap-2.5">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
@@ -262,36 +398,32 @@ export default function HomePage() {
           </span>
           <span className="flex items-center gap-2.5">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Folio Society Historical Bindings
+            High-Resolution Archival Scans
           </span>
           <span className="flex items-center gap-2.5">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            First Edition Archival Scans
-          </span>
-          <span className="flex items-center gap-2.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            The Library of Congress Catalog
+            Instant Interactive 3D Simulation
           </span>
         </div>
       </div>
 
       {/* 2. CURATED CATALOG & BROWSE */}
-      <section id="catalog-section" className="max-w-7xl mx-auto px-4 sm:px-6 py-24 md:py-36">
+      <section id="catalog-section" className="max-w-7xl mx-auto px-4 sm:px-6 py-20 md:py-32">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
           <div>
             <div className="mb-3">
-              <ArchivalFlourish label="OPEN ARCHIVE CANON" />
+              <ArchivalFlourish label="OPEN ARCHIVE CANON • 1000s OF VOLUMES" />
             </div>
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#f4efe6]">
-              Curated Volumes &amp; Rare Editions
+              Real Books to Buy &amp; Read
             </h2>
-            <p className="text-sm text-neutral-400 mt-2 max-w-lg leading-relaxed font-sans font-normal">
-              Inspect physical cloth bindings, embossed typography, and read authentic first chapters directly from the archive.
+            <p className="text-sm text-neutral-400 mt-2 max-w-xl leading-relaxed font-sans font-normal">
+              Acquire physical clothbound hardcovers, trade paperbacks, or read authentic full text in our interactive WebGL 3D book engine and high-res archival PDFs.
             </p>
           </div>
 
           {/* Category Filter Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5 editorial-glass-subtle p-1.5 rounded-2xl border border-neutral-800">
+          <div className="flex flex-wrap items-center gap-1.5 editorial-glass-subtle p-1.5 rounded-2xl border border-neutral-800 max-w-2xl">
             {categories.map((cat) => {
               const count = categoryCounts[cat] || 0;
               const isSelected = selectedCategory === cat;
@@ -306,7 +438,7 @@ export default function HomePage() {
                   }`}
                 >
                   <span>{cat}</span>
-                  {count > 0 && (
+                  {count > 0 && selectedCategory === 'All' && (
                     <span
                       className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
                         isSelected
@@ -332,7 +464,7 @@ export default function HomePage() {
                 &ldquo;{searchQuery}&rdquo;
               </span>
               <span className="text-neutral-500">•</span>
-              <span className="text-amber-400 font-semibold">{books.length} volumes loaded</span>
+              <span className="text-amber-400 font-semibold">{books.length} volumes found</span>
             </div>
             <button
               onClick={handleResetFilters}
@@ -354,7 +486,7 @@ export default function HomePage() {
               No matching volumes located in archive
             </h3>
             <p className="text-xs text-neutral-400 leading-relaxed">
-              We couldn&apos;t find any records matching &ldquo;{searchQuery}&rdquo;. Try another search term or reset filters to browse the primary canon.
+              We couldn&apos;t find any records matching &ldquo;{searchQuery}&rdquo;. Try another search term or browse our primary curated canon.
             </p>
             <button
               onClick={handleResetFilters}
@@ -365,88 +497,140 @@ export default function HomePage() {
             </button>
           </div>
         ) : (
-          /* Shelf Cards with Clean Archival Presentation */
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {books.map((book) => (
-              <div
-                key={book.id}
-                className="shelf-book-card group relative p-1 rounded-2xl bg-neutral-900/60 border border-neutral-800/80 hover:border-amber-400/40 transition-all duration-300 shadow-xl"
-              >
-                <article className="h-full flex flex-col justify-between p-5 rounded-[calc(1rem-0.125rem)] bg-[#100f0d]">
-                  <div className="flex gap-4">
-                    {/* Book Thumbnail Cover */}
-                    <div
-                      onClick={() => handleOpenSample(book)}
-                      className="relative w-24 h-36 shrink-0 rounded-lg overflow-hidden shadow-lg group-hover:scale-105 transition-transform duration-300 cursor-pointer bg-neutral-950 border border-neutral-800"
-                    >
-                      <img
-                        src={book.coverUrl}
-                        alt={book.title}
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                      />
-                      {/* Spine shading */}
-                      <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/60 via-white/10 to-transparent pointer-events-none" />
-                    </div>
+          <>
+            {/* Shelf Cards with Clean Archival Presentation */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {books.map((book) => (
+                <div
+                  key={book.id}
+                  className="shelf-book-card group relative p-1 rounded-2xl bg-neutral-900/60 border border-neutral-800/80 hover:border-amber-400/40 transition-all duration-300 shadow-xl"
+                >
+                  <article className="h-full flex flex-col justify-between p-5 rounded-[calc(1rem-0.125rem)] bg-[#100f0d]">
+                    <div>
+                      <div className="flex gap-4">
+                        {/* Book Thumbnail Cover */}
+                        <div
+                          onClick={() => handleOpenSample(book)}
+                          className="relative w-24 h-36 shrink-0 rounded-lg overflow-hidden shadow-lg group-hover:scale-105 transition-transform duration-300 cursor-pointer bg-neutral-950 border border-neutral-800"
+                        >
+                          <img
+                            src={book.coverUrl}
+                            alt={book.title}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                          {/* Spine shading */}
+                          <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/60 via-white/10 to-transparent pointer-events-none" />
+                        </div>
 
-                    {/* Information */}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-medium text-amber-300/80 tracking-wider uppercase font-mono">
-                          {book.genre}
-                        </span>
-                        {book.publishedYear && (
-                          <span className="text-[10px] font-mono text-neutral-500">
-                            {book.publishedYear}
-                          </span>
-                        )}
-                      </div>
+                        {/* Information */}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <span className="text-[10px] font-medium text-amber-300/80 tracking-wider uppercase font-mono">
+                              {book.genre}
+                            </span>
+                            <div className="flex items-center gap-1 text-[11px] font-mono text-amber-400 font-semibold">
+                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                              <span>{book.rating.toFixed(1)}</span>
+                            </div>
+                          </div>
 
-                      <h3 className="font-serif font-normal text-[#f4efe6] text-lg leading-snug line-clamp-1 group-hover:text-amber-200 transition-colors">
-                        {book.title}
-                      </h3>
-                      <p className="text-xs text-neutral-400 mt-0.5 font-normal">
-                        by {book.author}
-                      </p>
+                          <h3 className="font-serif font-normal text-[#f4efe6] text-lg leading-snug line-clamp-1 group-hover:text-amber-200 transition-colors">
+                            {book.title}
+                          </h3>
+                          <p className="text-xs text-neutral-400 mt-0.5 font-normal">
+                            by {book.author}
+                          </p>
 
-                      {/* Publisher & Pages */}
-                      <div className="mt-2 text-[11px] text-neutral-500 font-mono space-y-0.5">
-                        <div className="truncate">{book.publisher || 'Open Library Press'}</div>
-                        <div className="text-neutral-400">{book.pages ? `${book.pages} pages` : 'Archival Edition'}</div>
+                          {/* Publisher & Pages */}
+                          <div className="mt-2 text-[11px] text-neutral-500 font-mono space-y-0.5">
+                            <div className="truncate">{book.publisher || 'Open Library Press'}</div>
+                            <div className="text-neutral-400">
+                              {book.pages ? `${book.pages} pages` : 'Archival Edition'}
+                            </div>
+                          </div>
+
+                          {/* Price Tag & Stock */}
+                          <div className="mt-2.5 flex items-center justify-between">
+                            <span className="font-mono text-sm font-bold text-amber-400">
+                              ${book.price.toFixed(2)} USD
+                            </span>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              In Stock
+                            </span>
+                          </div>
+                        </div>
                       </div>
 
                       {/* Brief description blurb */}
                       {book.description && (
-                        <p className="mt-2 text-xs text-neutral-400/90 line-clamp-2 leading-relaxed">
+                        <p className="mt-3 text-xs text-neutral-400/90 line-clamp-2 leading-relaxed">
                           {book.description}
                         </p>
                       )}
                     </div>
-                  </div>
 
-                  {/* Actions: Dual Formats (3D Physical Volume vs PDF Document) */}
-                  <div className="mt-5 pt-3.5 border-t border-neutral-800/80 flex items-center gap-2">
-                    <button
-                      onClick={() => handleOpen3DVolume(book)}
-                      className="group/btn flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 active:scale-95 text-amber-300 text-xs font-semibold transition-all cursor-pointer border border-amber-400/30"
-                      title="Read in interactive 3D physical book"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Read in 3D</span>
-                    </button>
-                    <button
-                      onClick={() => handleOpenPdf(book)}
-                      className="group/btn flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 active:scale-95 text-red-300 text-xs font-semibold transition-all cursor-pointer border border-red-500/25"
-                      title="Read in PDF document format"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-red-400" />
-                      <span>Read PDF</span>
-                    </button>
-                  </div>
-                </article>
+                    {/* Actions: Buy Volume + Dual Reading Formats */}
+                    <div className="mt-5 pt-3.5 border-t border-neutral-800/80 space-y-2">
+                      {/* Primary Buy Action */}
+                      <button
+                        onClick={() => handleOpenPurchase(book)}
+                        className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500/20 to-amber-400/20 hover:from-amber-500/30 hover:to-amber-400/30 active:scale-[0.99] text-amber-300 text-xs font-bold transition-all border border-amber-400/30 cursor-pointer shadow-sm"
+                        title="Acquire this real book in clothbound, hardcover, or digital format"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Buy Volume &bull; ${book.price.toFixed(2)}</span>
+                      </button>
+
+                      {/* Reading formats */}
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleOpen3DVolume(book)}
+                          className="group/btn flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-200 text-xs font-medium transition-all cursor-pointer border border-neutral-800"
+                          title="Read in interactive 3D physical book"
+                        >
+                          <BookOpen className="w-3 h-3 text-amber-400" />
+                          <span>Read 3D</span>
+                        </button>
+                        <button
+                          onClick={() => handleOpenPdf(book)}
+                          className="group/btn flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-300 text-xs font-medium transition-all cursor-pointer border border-neutral-800"
+                          title="Read in PDF document format"
+                        >
+                          <FileText className="w-3 h-3 text-red-400" />
+                          <span>Read PDF</span>
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              ))}
+            </div>
+
+            {/* Load More Volumes (Infinite Pagination Engine) */}
+            <div className="mt-14 text-center space-y-3">
+              <div className="text-xs font-mono text-neutral-500">
+                Displaying {books.length} volumes from global archive
               </div>
-            ))}
-          </div>
+              <button
+                onClick={handleLoadMore}
+                disabled={isLoadingMore}
+                className="inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-200 hover:text-white text-xs font-semibold transition-all border border-neutral-700/80 cursor-pointer shadow-xl disabled:opacity-50"
+              >
+                {isLoadingMore ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
+                    <span>Fetching more volumes from Open Library...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Load 24 More Real Books</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
         )}
       </section>
 
@@ -508,42 +692,12 @@ export default function HomePage() {
                   Open Library Digital Repository
                 </h3>
                 <p className="text-xs text-neutral-400 mt-3 leading-relaxed">
-                  Direct connection with the global public registry of literature, providing verified archival covers, original edition dates, and world literature for study and discovery.
+                  Direct connection with the global public registry of literature, providing verified archival covers, original edition dates, and thousands of real books for study and purchase.
                 </p>
               </div>
 
               <div className="mt-6 pt-4 border-t border-neutral-800/80 text-[11px] font-mono text-neutral-500">
                 Millions of titles freely cataloged for humankind.
-              </div>
-            </div>
-
-            {/* Card 3: Acoustic Paper Physics */}
-            <div className="md:col-span-6 p-6 sm:p-7 rounded-3xl bg-[#12110e] border border-neutral-800/80 shadow-xl flex flex-col justify-between">
-              <div>
-                <span className="text-xs font-mono text-amber-400 uppercase tracking-wider block mb-1">
-                  Web Audio Synthesizer
-                </span>
-                <h3 className="font-serif font-normal text-[#f4efe6] text-xl">
-                  Procedural Paper Friction Acoustics
-                </h3>
-                <p className="text-xs text-neutral-400 mt-2.5 leading-relaxed">
-                  Turn pages in 3D and experience authentic sound synthesized with white-noise bandpass filters and envelope sweeps. No recorded sample loops; pure procedural audio.
-                </p>
-              </div>
-            </div>
-
-            {/* Card 4: Distraction-Free Typography */}
-            <div className="md:col-span-6 p-6 sm:p-7 rounded-3xl bg-[#12110e] border border-neutral-800/80 shadow-xl flex flex-col justify-between">
-              <div>
-                <span className="text-xs font-mono text-amber-400 uppercase tracking-wider block mb-1">
-                  Optical Proportions
-                </span>
-                <h3 className="font-serif font-normal text-[#f4efe6] text-xl">
-                  Classical Book Typography
-                </h3>
-                <p className="text-xs text-neutral-400 mt-2.5 leading-relaxed">
-                  Bookerly and Fraunces serif faces set to comfortable measure, optimal line height, and delicate drop caps that honor book design traditions.
-                </p>
               </div>
             </div>
           </div>
@@ -568,10 +722,10 @@ export default function HomePage() {
             Human Cultural Heritage
           </span>
           <h2 className="text-3xl sm:text-5xl font-serif font-normal text-[#f4efe6] tracking-tight leading-tight text-balance">
-            Explore humanity&apos;s greatest stories in 3D.
+            Explore 1,000s of humanity&apos;s greatest stories.
           </h2>
           <p className="text-neutral-400 text-sm sm:text-base max-w-lg mx-auto leading-relaxed">
-            From the sands of Arrakis to the streets of Victorian London, discover physical first editions cataloged in the open archive.
+            From the desert sands of Arrakis to Victorian London and philosophical treatises, acquire and read real books in 3D.
           </p>
 
           <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -617,9 +771,9 @@ export default function HomePage() {
               </h4>
               <ul className="space-y-2 text-neutral-400">
                 <li onClick={() => setSelectedCategory('Sci-Fi')} className="hover:text-amber-300 transition-colors cursor-pointer">Science Fiction</li>
-                <li onClick={() => setSelectedCategory('Literary Fiction')} className="hover:text-amber-300 transition-colors cursor-pointer">Literary Fiction</li>
                 <li onClick={() => setSelectedCategory('Classic Literature')} className="hover:text-amber-300 transition-colors cursor-pointer">Classic Literature</li>
                 <li onClick={() => setSelectedCategory('Philosophy')} className="hover:text-amber-300 transition-colors cursor-pointer">Philosophy &amp; Ethics</li>
+                <li onClick={() => setSelectedCategory('Mystery')} className="hover:text-amber-300 transition-colors cursor-pointer">Mystery &amp; Detective</li>
               </ul>
             </div>
 
@@ -628,10 +782,10 @@ export default function HomePage() {
                 Open Library Sources
               </h4>
               <ul className="space-y-2 text-neutral-400">
-                <li className="hover:text-neutral-300 transition-colors cursor-pointer">Internet Archive Books</li>
+                <li className="hover:text-neutral-300 transition-colors cursor-pointer">Internet Archive Texts</li>
                 <li className="hover:text-neutral-300 transition-colors cursor-pointer">Project Gutenberg Editions</li>
                 <li className="hover:text-neutral-300 transition-colors cursor-pointer">Library of Congress Records</li>
-                <li className="hover:text-neutral-300 transition-colors cursor-pointer">Public Domain Corpus</li>
+                <li className="hover:text-neutral-300 transition-colors cursor-pointer">Bookshop.org Independent Booksellers</li>
               </ul>
             </div>
 
@@ -678,14 +832,28 @@ export default function HomePage() {
         onClose={() => setIsSampleOpen(false)}
         onSwitchTo3D={handleOpen3DVolume}
         onSwitchToPdf={handleOpenPdf}
-        onBuy={() => {
-          if (sampleBook) {
-            setToastMessage(`"${sampleBook.title}" added to your personal reading list.`);
-            setTimeout(() => setToastMessage(null), 3000);
-          }
-        }}
+        onBuy={(b) => handleOpenPurchase(b)}
+      />
+
+      {/* Real Book Purchase Modal */}
+      <BookPurchaseModal
+        book={purchaseBook}
+        isOpen={isPurchaseOpen}
+        onClose={() => setIsPurchaseOpen(false)}
+        onRead3D={handleOpen3DVolume}
+        onReadPdf={handleOpenPdf}
+        onAddedToLibrary={handleAddedToLibrary}
+      />
+
+      {/* Personal Bookshelf Drawer */}
+      <PersonalBookshelfDrawer
+        isOpen={isBookshelfOpen}
+        onClose={() => setIsBookshelfOpen(false)}
+        bookshelf={bookshelf}
+        onRemoveFromShelf={handleRemoveFromBookshelf}
+        onRead3D={handleOpen3DVolume}
+        onReadPdf={handleOpenPdf}
       />
     </main>
   );
 }
-

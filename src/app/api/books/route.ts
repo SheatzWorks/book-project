@@ -6,20 +6,27 @@ export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const q = searchParams.get('q');
   const subject = searchParams.get('subject');
-  const limit = parseInt(searchParams.get('limit') || '18', 10);
+  const limit = Math.min(parseInt(searchParams.get('limit') || '24', 10), 100);
+  const offset = parseInt(searchParams.get('offset') || '0', 10);
+  const page = parseInt(searchParams.get('page') || '1', 10);
 
   try {
     if (q && q.trim() !== '') {
-      const results = await searchOpenLibrary(q, limit);
-      return NextResponse.json({ books: results, total: results.length });
+      const results = await searchOpenLibrary(q, limit, page);
+      return NextResponse.json({ books: results, total: results.length, page, limit });
     }
 
     if (subject && subject !== 'All') {
-      const results = await fetchBooksBySubject(subject, limit);
-      return NextResponse.json({ books: results, total: results.length });
+      const results = await fetchBooksBySubject(subject, limit, offset);
+      return NextResponse.json({ books: results, total: results.length, offset, limit });
     }
 
-    return NextResponse.json({ books: REAL_CURATED_BOOKS, total: REAL_CURATED_BOOKS.length });
+    const start = offset;
+    const paginatedCurated = REAL_CURATED_BOOKS.slice(start, start + limit);
+    return NextResponse.json({
+      books: paginatedCurated.length > 0 ? paginatedCurated : REAL_CURATED_BOOKS,
+      total: REAL_CURATED_BOOKS.length,
+    });
   } catch (err: any) {
     console.error('API /api/books error:', err);
     return NextResponse.json({ books: REAL_CURATED_BOOKS, total: REAL_CURATED_BOOKS.length, error: err.message });

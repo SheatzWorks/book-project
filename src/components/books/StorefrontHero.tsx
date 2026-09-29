@@ -24,39 +24,38 @@ export function StorefrontHero({
 }: StorefrontHeroProps) {
   const [variant, setVariant] = useState<CarouselVariant>(initialVariant);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
-  const [localBooks, setLocalBooks] = useState<BookItem[]>(externalBooks || REAL_CURATED_BOOKS);
+  const [fetchedBooks, setFetchedBooks] = useState<BookItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  // Update books if external books are provided
+  // When category changes and externalBooks is not provided, fetch or filter real books
   useEffect(() => {
-    if (externalBooks && externalBooks.length > 0) {
-      setLocalBooks(externalBooks);
-    }
-  }, [externalBooks]);
+    if (externalBooks && externalBooks.length > 0) return;
 
-  // When category changes, fetch or filter real books
-  useEffect(() => {
     let isCancelled = false;
     if (selectedCategory === 'All') {
-      setLocalBooks(externalBooks || REAL_CURATED_BOOKS);
+      setFetchedBooks([]);
       return;
     }
 
     const subjectMap: Record<string, string> = {
       'Sci-Fi': 'science_fiction',
-      'Literary Fiction': 'classic_literature',
       'Classic Literature': 'classic_literature',
       'Philosophy': 'philosophy',
       'Mystery': 'mystery',
+      'Fantasy': 'fantasy',
+      'History': 'history',
+      'Psychology': 'psychology',
+      'Adventure': 'adventure',
+      'Literary Fiction': 'fiction',
     };
 
     const subject = subjectMap[selectedCategory];
     if (subject) {
       setIsLoading(true);
-      fetchBooksBySubject(subject, 16)
+      fetchBooksBySubject(subject, 18)
         .then((fetched) => {
           if (!isCancelled && fetched && fetched.length > 0) {
-            setLocalBooks(fetched);
+            setFetchedBooks(fetched);
           }
         })
         .catch(() => {
@@ -64,7 +63,7 @@ export function StorefrontHero({
             const filtered = REAL_CURATED_BOOKS.filter(
               (b) => b.genre.toLowerCase() === selectedCategory.toLowerCase()
             );
-            setLocalBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
+            setFetchedBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
           }
         })
         .finally(() => {
@@ -74,7 +73,7 @@ export function StorefrontHero({
       const filtered = REAL_CURATED_BOOKS.filter(
         (b) => b.genre.toLowerCase() === selectedCategory.toLowerCase()
       );
-      setLocalBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
+      setFetchedBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
     }
 
     return () => {
@@ -82,7 +81,24 @@ export function StorefrontHero({
     };
   }, [selectedCategory, externalBooks]);
 
-  const genres = ['All', 'Sci-Fi', 'Literary Fiction', 'Classic Literature', 'Philosophy', 'Mystery'];
+  const booksToDisplay =
+    externalBooks && externalBooks.length > 0
+      ? externalBooks
+      : fetchedBooks.length > 0
+      ? fetchedBooks
+      : REAL_CURATED_BOOKS;
+
+  const genres = [
+    'All',
+    'Sci-Fi',
+    'Classic Literature',
+    'Philosophy',
+    'Mystery',
+    'Fantasy',
+    'History',
+    'Psychology',
+    'Adventure',
+  ];
 
   return (
     <section
@@ -177,7 +193,7 @@ export function StorefrontHero({
           )}
 
           <BookShowcaseCarousel
-            books={localBooks}
+            books={booksToDisplay}
             variant={variant}
             depthPerspective={1.2}
             tiltSensitivity={0.4}

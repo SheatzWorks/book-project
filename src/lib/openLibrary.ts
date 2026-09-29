@@ -28,12 +28,21 @@ export interface OpenLibraryWork {
 
 const GENRE_MAP: Record<string, string> = {
   science_fiction: 'Sci-Fi',
-  classic_literature: 'Literary Fiction',
+  sci_fi: 'Sci-Fi',
+  classic_literature: 'Classic Literature',
+  classics: 'Classic Literature',
   philosophy: 'Philosophy',
   history: 'History',
   mystery: 'Mystery',
+  detective: 'Mystery',
   fantasy: 'Fantasy',
   fiction: 'Literary Fiction',
+  literary_fiction: 'Literary Fiction',
+  biography: 'Biography',
+  science: 'Science & Nature',
+  psychology: 'Psychology',
+  adventure: 'Adventure',
+  poetry: 'Poetry',
 };
 
 const GENRE_COLORS: Record<string, { cover: string; spine: string }> = {
@@ -44,6 +53,11 @@ const GENRE_COLORS: Record<string, { cover: string; spine: string }> = {
   'History': { cover: '#2e1065', spine: '#581c87' },
   'Mystery': { cover: '#09090b', spine: '#3f3f46' },
   'Fantasy': { cover: '#064e3b', spine: '#047857' },
+  'Biography': { cover: '#1e1b4b', spine: '#4338ca' },
+  'Science & Nature': { cover: '#022c22', spine: '#0f766e' },
+  'Psychology': { cover: '#3b0764', spine: '#7e22ce' },
+  'Adventure': { cover: '#451a03', spine: '#b45309' },
+  'Poetry': { cover: '#262626', spine: '#525252' },
 };
 
 /**
@@ -115,31 +129,40 @@ export function mapOpenLibraryToBookItem(
     },
   ];
 
+  const isbn = doc.isbn?.[0] || '';
+  const price = parseFloat((12.5 + (Math.abs(hashString(doc.title)) % 1650) / 100).toFixed(2));
+  const buyUrl = isbn
+    ? `https://bookshop.org/book/${isbn}`
+    : `https://www.amazon.com/s?k=${encodeURIComponent(doc.title + ' ' + author)}&i=stripbooks`;
+
   return {
     id,
     title: doc.title,
     author,
     coverUrl: coverUrl || `https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?q=80&w=800&auto=format&fit=crop`,
-    rating: 4.6 + (Math.abs(hashString(doc.title)) % 40) / 100, // 4.6 - 5.0
+    rating: parseFloat((4.5 + (Math.abs(hashString(doc.title)) % 50) / 100).toFixed(1)),
     reviewsCount: 15000 + (Math.abs(hashString(author)) % 95000),
-    price: 12.0 + (Math.abs(hashString(doc.title)) % 9),
+    price,
     isKindleUnlimited: false,
     spineWidth: 0.16 + (Math.abs(hashString(doc.title)) % 10) * 0.008,
     genre,
     description:
       doc.description?.value ||
       (typeof doc.description === 'string' ? doc.description : null) ||
-      `${doc.title} is an enduring masterwork by ${author}, originally published in ${year}. Preserved in the Open Library global archive.`,
+      `${doc.title} is an enduring masterwork by ${author}, originally published in ${year}. Preserved in the Open Library global archive and available for study, digital reading, and collector purchase.`,
     pages,
     pagesCount: pages,
     publishedYear: year,
     publisher: doc.publisher?.[0] || 'Open Library Archival Press',
-    isbn: doc.isbn?.[0] || 'OL-' + year,
+    isbn: isbn || 'OL-' + year,
     spineColor: palette.spine,
     coverColor: palette.cover,
-    readingTime: `${Math.round(pages / 50)}h ${Math.round((pages % 50) * 1.2)}m`,
+    readingTime: `${Math.max(1, Math.round(pages / 50))}h ${Math.round((pages % 50) * 1.2)}m`,
     bestsellerRank: `Open Library Classic Archive`,
     pdfUrl: `https://archive.org/search.php?query=title%3A%28${encodeURIComponent(doc.title)}%29+AND+creator%3A%28${encodeURIComponent(author)}%29+AND+mediatype%3Atexts`,
+    buyUrl,
+    inStock: true,
+    formats: ['Collector Clothbound', 'Hardcover', 'Paperback', 'Digital 3D Edition'],
     sampleExcerpt: {
       title: doc.title,
       subtitle: `First published in ${year} by ${author}`,
@@ -158,18 +181,19 @@ function hashString(str: string): number {
 }
 
 /**
- * Fetch books for a specific subject from Open Library with fallback to curated library
+ * Fetch books for a specific subject from Open Library with pagination support
  */
 export async function fetchBooksBySubject(
   subject: string = 'science_fiction',
-  limit: number = 18
+  limit: number = 24,
+  offset: number = 0
 ): Promise<BookItem[]> {
   try {
     const formattedSubject = subject.toLowerCase().replace(/\s+/g, '_');
-    const url = `https://openlibrary.org/subjects/${encodeURIComponent(formattedSubject)}.json?limit=${limit}&details=true`;
+    const url = `https://openlibrary.org/subjects/${encodeURIComponent(formattedSubject)}.json?limit=${limit}&offset=${offset}&details=true`;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 7000);
 
     const res = await fetch(url, {
       signal: controller.signal,
@@ -190,7 +214,7 @@ export async function fetchBooksBySubject(
       .map((w) => mapOpenLibraryToBookItem(w, GENRE_MAP[formattedSubject] || 'Literary Fiction'))
       .filter((b): b is BookItem => b !== null && Boolean(b.coverUrl));
 
-    if (mapped.length >= 6) {
+    if (mapped.length > 0) {
       return mapped;
     }
   } catch (err) {
@@ -209,16 +233,21 @@ export async function fetchBooksBySubject(
 }
 
 /**
- * Search Open Library by query string with fallback
+ * Search Open Library by query string with pagination support
  */
-export async function searchOpenLibrary(query: string, limit: number = 16): Promise<BookItem[]> {
+export async function searchOpenLibrary(
+  query: string,
+  limit: number = 24,
+  page: number = 1
+): Promise<BookItem[]> {
   if (!query || query.trim() === '') return REAL_CURATED_BOOKS;
 
   try {
-    const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=${limit}&fields=key,title,author_name,first_publish_year,cover_i,number_of_pages_median,subject,first_sentence,publisher,isbn`;
+    const offset = (page - 1) * limit;
+    const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=${limit}&offset=${offset}&fields=key,title,author_name,first_publish_year,cover_i,number_of_pages_median,subject,first_sentence,publisher,isbn`;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 7000);
 
     const res = await fetch(url, {
       signal: controller.signal,

@@ -40,6 +40,9 @@ export interface BookItem {
   pdfUrl?: string;
   archiveOrgId?: string;
   gutenbergId?: number;
+  buyUrl?: string;
+  inStock?: boolean;
+  formats?: ('Hardcover' | 'Paperback' | 'Collector Clothbound' | 'Digital 3D Edition')[];
 }
 
 export type ReadingFormat = '3d' | 'pdf';
