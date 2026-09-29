@@ -1,0 +1,417 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { BookItem } from '@/types/book';
+import anime from '@/lib/anime';
+import {
+  X,
+  ChevronLeft,
+  ChevronRight,
+  BookOpen,
+  Bookmark,
+  Check,
+  Zap,
+  FileText,
+} from 'lucide-react';
+import { generateReadableBookPages } from '@/lib/bookReaderContent';
+
+interface InstantSampleReaderProps {
+  book: BookItem | null;
+  isOpen: boolean;
+  onClose: () => void;
+  onBuy?: (book: BookItem) => void;
+  onSwitchTo3D?: (book: BookItem) => void;
+  onSwitchToPdf?: (book: BookItem) => void;
+}
+
+type ReaderTheme = 'sepia' | 'light' | 'dark' | 'oled';
+type FontFamily = 'serif' | 'sans' | 'mono';
+
+export function InstantSampleReader({
+  book,
+  isOpen,
+  onClose,
+  onBuy,
+  onSwitchTo3D,
+  onSwitchToPdf,
+}: InstantSampleReaderProps) {
+  const [currentPage, setCurrentPage] = useState(0);
+  const [prevBookId, setPrevBookId] = useState(book?.id);
+  const [theme, setTheme] = useState<ReaderTheme>('sepia');
+  const [fontSize, setFontSize] = useState<number>(18);
+  const [fontFamily, setFontFamily] = useState<FontFamily>('serif');
+  const [isBookmarked, setIsBookmarked] = useState(false);
+
+  // Derive real book pages
+  const generatedPages = React.useMemo(() => {
+    if (!book) return [];
+    return generateReadableBookPages(book);
+  }, [book]);
+
+  const pages: string[] = React.useMemo(() => {
+    if (!book) return [];
+    if (generatedPages.length > 0) {
+      return generatedPages.map((p) => p.paragraphs.join('\n\n'));
+    }
+    return [book.description || 'Archival record.'];
+  }, [book, generatedPages]);
+
+  const totalPages = pages.length;
+  const progressPercent = totalPages > 0 ? Math.round(((currentPage + 1) / totalPages) * 100) : 0;
+
+  // Reset page when book changes without setState in effect
+  if (book?.id !== prevBookId) {
+    setPrevBookId(book?.id);
+    setCurrentPage(0);
+    setIsBookmarked(false);
+  }
+
+  const handlePrevPage = React.useCallback(() => {
+    setCurrentPage((p) => Math.max(0, p - 1));
+  }, []);
+
+  const handleNextPage = React.useCallback(() => {
+    setCurrentPage((p) => Math.min(totalPages - 1, p + 1));
+  }, [totalPages]);
+
+  // Anime.js modal entrance animation
+  useEffect(() => {
+    if (isOpen && typeof window !== 'undefined') {
+      anime({
+        targets: '.reader-modal-inner',
+        scale: [0.93, 1],
+        opacity: [0, 1],
+        translateY: [24, 0],
+        duration: 500,
+        easing: 'easeOutExpo',
+      });
+    }
+  }, [isOpen]);
+
+  // Anime.js page flip text transition
+  useEffect(() => {
+    if (isOpen && typeof window !== 'undefined') {
+      anime({
+        targets: '.reader-page-text',
+        opacity: [0.25, 1],
+        translateY: [10, 0],
+        duration: 350,
+        easing: 'easeOutQuad',
+      });
+    }
+  }, [currentPage, isOpen]);
+
+  // Handle escape and arrow keys
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowRight') handleNextPage();
+      if (e.key === 'ArrowLeft') handlePrevPage();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose, handleNextPage, handlePrevPage]);
+
+  if (!isOpen || !book) return null;
+
+  const chapterTitle = (() => {
+    if (book.sampleExcerpt?.chapters && book.sampleExcerpt.chapters[currentPage]) {
+      return book.sampleExcerpt.chapters[currentPage].heading;
+    }
+    return book.sampleExcerpt?.chapter || `Chapter ${currentPage + 1}`;
+  })();
+
+  // Theme styling configurations
+  const themeStyles: Record<
+    ReaderTheme,
+    { bg: string; text: string; header: string; border: string; accent: string }
+  > = {
+    sepia: {
+      bg: 'bg-[#f5efe4]',
+      text: 'text-[#2d241c]',
+      header: 'bg-[#ebe3d5]/95 border-[#decab0] text-[#2d241c]',
+      border: 'border-[#decab0]',
+      accent: 'bg-[#d49b42] text-neutral-950',
+    },
+    light: {
+      bg: 'bg-[#fbf9f5]',
+      text: 'text-[#1c1917]',
+      header: 'bg-white/95 border-neutral-200 text-neutral-800',
+      border: 'border-neutral-200',
+      accent: 'bg-[#d49b42] text-neutral-950',
+    },
+    dark: {
+      bg: 'bg-[#161412]',
+      text: 'text-[#e6dfd5]',
+      header: 'bg-[#1e1a17]/95 border-neutral-800 text-neutral-200',
+      border: 'border-neutral-800',
+      accent: 'bg-amber-400 text-neutral-950',
+    },
+    oled: {
+      bg: 'bg-[#000000]',
+      text: 'text-[#d4cebe]',
+      header: 'bg-[#0a0a0a]/95 border-neutral-800 text-neutral-300',
+      border: 'border-neutral-800',
+      accent: 'bg-amber-400 text-neutral-950',
+    },
+  };
+
+  const fontClasses: Record<FontFamily, string> = {
+    serif: 'font-serif leading-[1.8]',
+    sans: 'font-sans leading-[1.7]',
+    mono: 'font-mono leading-[1.6]',
+  };
+
+  const currentTheme = themeStyles[theme];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      {/* Light dismiss click backdrop */}
+      <div className="absolute inset-0" onClick={onClose} />
+
+      {/* Double-Bezel Reader Modal Shell */}
+      <div
+        className="reader-modal-inner relative z-10 w-full max-w-3xl h-[92vh] max-h-[840px] p-1.5 sm:p-2 rounded-[2rem] bg-gradient-to-b from-white/15 to-white/5 ring-1 ring-white/20 shadow-2xl flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className={`w-full h-full rounded-[calc(2rem-0.375rem)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] flex flex-col overflow-hidden border ${currentTheme.border} ${currentTheme.bg} transition-colors duration-300`}
+        >
+        {/* Top Control Bar */}
+        <header
+          className={`flex items-center justify-between px-5 py-3 border-b backdrop-blur-md ${currentTheme.header} transition-colors duration-300`}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-1.5 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <BookOpen className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-serif font-semibold truncate tracking-normal">
+                {book.title}
+              </h2>
+              <p className="text-xs opacity-70 truncate font-sans">by {book.author}</p>
+            </div>
+          </div>
+
+          {/* Reader Preferences & Format Switchers */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* Format Switchers */}
+            <div className="flex items-center gap-1.5">
+              {onSwitchTo3D && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    onSwitchTo3D(book);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold text-amber-600 dark:text-amber-400 transition-colors cursor-pointer"
+                  title="Open in interactive 3D physical book"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">3D Book</span>
+                </button>
+              )}
+              {onSwitchToPdf && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    onSwitchToPdf(book);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-xs font-semibold text-red-600 dark:text-red-400 transition-colors cursor-pointer"
+                  title="Open in PDF document format"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">PDF Format</span>
+                </button>
+              )}
+            </div>
+
+            {/* Font Family Selector */}
+            <div className="hidden sm:flex items-center bg-black/5 dark:bg-white/5 rounded-lg p-0.5 border border-black/10 dark:border-white/10 text-xs font-semibold">
+              {(['serif', 'sans'] as FontFamily[]).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setFontFamily(f)}
+                  className={`px-2.5 py-1 rounded-md capitalize transition-all cursor-pointer ${
+                    fontFamily === f
+                      ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
+                      : 'opacity-60 hover:opacity-100'
+                  }`}
+                >
+                  {f === 'serif' ? 'Bookerly' : 'Sans'}
+                </button>
+              ))}
+            </div>
+
+            {/* Theme Selector */}
+            <div className="flex items-center bg-black/5 dark:bg-white/5 rounded-lg p-0.5 border border-black/10 dark:border-white/10">
+              {(['sepia', 'light', 'dark', 'oled'] as ReaderTheme[]).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setTheme(t)}
+                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-md text-[10px] sm:text-xs font-bold uppercase flex items-center justify-center transition-all cursor-pointer ${
+                    theme === t
+                      ? `${currentTheme.accent} shadow-sm scale-105`
+                      : 'opacity-60 hover:opacity-100'
+                  }`}
+                  title={`${t.toUpperCase()} mode`}
+                >
+                  {t[0]}
+                </button>
+              ))}
+            </div>
+
+            {/* Font Size Adjuster */}
+            <div className="flex items-center gap-1 bg-black/5 dark:bg-white/5 rounded-lg px-2 py-1 border border-black/10 dark:border-white/10">
+              <button
+                onClick={() => setFontSize(Math.max(14, fontSize - 2))}
+                className="text-xs font-bold px-1.5 py-0.5 opacity-70 hover:opacity-100 cursor-pointer"
+                title="Decrease font size"
+              >
+                A-
+              </button>
+              <span className="text-xs font-mono opacity-80 w-5 text-center tabular-nums">
+                {fontSize}
+              </span>
+              <button
+                onClick={() => setFontSize(Math.min(24, fontSize + 2))}
+                className="text-xs font-bold px-1.5 py-0.5 opacity-70 hover:opacity-100 cursor-pointer"
+                title="Increase font size"
+              >
+                A+
+              </button>
+            </div>
+
+            {/* Bookmark button */}
+            <button
+              onClick={() => setIsBookmarked(!isBookmarked)}
+              className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                isBookmarked
+                  ? 'text-amber-500 bg-amber-500/15'
+                  : 'opacity-60 hover:opacity-100'
+              }`}
+              title="Bookmark this page"
+              aria-label="Bookmark page"
+            >
+              <Bookmark
+                className="w-4 h-4"
+                fill={isBookmarked ? 'currentColor' : 'none'}
+              />
+            </button>
+
+            {/* Close Button */}
+            <button
+              onClick={onClose}
+              className="p-2 rounded-lg opacity-70 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              title="Close sample reader"
+              aria-label="Close sample reader"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Content Body */}
+        <main className="flex-1 overflow-y-auto px-6 sm:px-16 py-10 select-text">
+          <div className="max-w-xl mx-auto space-y-6">
+            {/* Chapter Header */}
+            <div className="pb-5 border-b border-black/10 dark:border-white/10 text-center space-y-1">
+              <span className="text-[11px] uppercase tracking-widest font-mono font-semibold text-amber-600 dark:text-amber-400">
+                Kindle Sample Chapter
+              </span>
+              <h3 className="text-xl sm:text-2xl font-serif font-normal tracking-tight">
+                {chapterTitle}
+              </h3>
+            </div>
+
+            {/* Page Paragraphs with Anime.js Target Class */}
+            <div
+              className={`reader-page-text ${fontClasses[fontFamily]} ${currentTheme.text} transition-all duration-150 space-y-4 text-justify`}
+              style={{ fontSize: `${fontSize}px` }}
+            >
+              {pages[currentPage].split('\n\n').map((para: string, i: number) => (
+                <p
+                  key={i}
+                  className={
+                    i === 0 && currentPage === 0
+                      ? 'first-letter:text-4xl first-letter:font-serif first-letter:font-bold first-letter:mr-2 first-letter:float-left first-letter:leading-none'
+                      : 'indent-6 sm:indent-8'
+                  }
+                >
+                  {para}
+                </p>
+              ))}
+            </div>
+
+            {/* End of sample CTA */}
+            {currentPage === totalPages - 1 && (
+              <div className="mt-12 p-6 rounded-2xl border border-neutral-700/40 bg-black/5 dark:bg-white/5 text-center space-y-3">
+                <h4 className="font-serif font-semibold text-lg">
+                  Finished the archival excerpt of {book.title}
+                </h4>
+                <p className="text-xs opacity-75 max-w-md mx-auto leading-relaxed">
+                  Preserved in the public record and cataloged by the Open Library repository. You can add this volume to your personal reading archive or inspect its physical binding in 3D.
+                </p>
+                <div className="flex items-center justify-center gap-3 pt-1">
+                  <button
+                    onClick={() => {
+                      onBuy?.(book);
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs transition-all cursor-pointer shadow-md active:scale-95"
+                  >
+                    <Bookmark className="w-3.5 h-3.5 fill-current" />
+                    <span>Add to Personal Shelf</span>
+                  </button>
+                  <button
+                    onClick={onClose}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/10 dark:bg-white/10 hover:bg-black/15 dark:hover:bg-white/15 text-xs font-semibold transition-all cursor-pointer"
+                  >
+                    <span>Close Reader</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
+
+        {/* Bottom Pagination & Progress Bar */}
+        <footer
+          className={`flex items-center justify-between px-6 py-3 border-t backdrop-blur-md ${currentTheme.header} transition-colors duration-300`}
+        >
+          <button
+            onClick={handlePrevPage}
+            disabled={currentPage === 0}
+            className="flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" /> Previous
+          </button>
+
+          {/* Reading progress pill */}
+          <div className="flex flex-col items-center gap-1">
+            <span className="text-xs font-mono opacity-70 tabular-nums">
+              Page {currentPage + 1} of {totalPages} ({progressPercent}%)
+            </span>
+            <div className="w-36 h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-amber-400 transition-all duration-300 rounded-full"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          </div>
+
+          <button
+            onClick={handleNextPage}
+            disabled={currentPage === totalPages - 1}
+            className="flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg disabled:opacity-30 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+          >
+            Next <ChevronRight className="w-4 h-4" />
+          </button>
+        </footer>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default InstantSampleReader;

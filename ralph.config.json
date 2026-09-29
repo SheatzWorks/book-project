@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "ralph-loop-configuration",
+  "version": "1.0.0",
+  "defaultMode": "build",
+  "prompts": {
+    "plan": "PROMPT_plan.md",
+    "build": "PROMPT_build.md"
+  },
+  "planFile": "IMPLEMENTATION_PLAN.md",
+  "specsDir": "specs",
+  "agentsFile": "AGENTS.md",
+  "completionMarker": "ALL_TASKS_COMPLETED",
+  "autoCommit": true,
+  "autoPush": false,
+  "sleepBetweenIterationsSeconds": 2,
+  "backpressure": {
+    "default": "npx tsc --noEmit",
+    "build": "npm run build",
+    "lint": "npm run lint"
+  },
+  "supportedAgents": [
+    {
+      "name": "claude",
+      "command": "claude -p --dangerously-skip-permissions --output-format=stream-json --verbose"
+    },
+    {
+      "name": "gemini",
+      "command": "gemini run --auto-approve"
+    },
+    {
+      "name": "aider",
+      "command": "aider --yes-always --auto-commits"
+    }
+  ]
+}
