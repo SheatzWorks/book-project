@@ -22,6 +22,72 @@ const CANON: GutenbergCanonEntry[] = canonData as GutenbergCanonEntry[];
 
 export const GUTENBERG_TOTAL = CANON.length;
 
+// ── Title + author matching against the canon ──────────────────────────────
+// Normalized lookup index, built lazily once per server process so repeated
+// /api/books requests don't re-normalize 1,600+ titles every call.
+
+const norm = (s: string): string =>
+  s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+// Canon authors are stored inverted ("Last, First"); external sources may use
+// either form. The comma check must run on the RAW string.
+export function authorSurname(author: string): string {
+  const raw = author.includes(',') ? author.split(',')[0] : author.split(' ').pop() || '';
+  return norm(raw);
+}
+
+interface CanonMatchIndexEntry {
+  entry: GutenbergCanonEntry;
+  t: string;
+  s: string;
+}
+
+let matchIndex: CanonMatchIndexEntry[] | null = null;
+
+function getMatchIndex(): CanonMatchIndexEntry[] {
+  if (!matchIndex) {
+    matchIndex = CANON.map((entry) => ({ entry, t: norm(entry.t), s: authorSurname(entry.a) }));
+  }
+  return matchIndex;
+}
+
+/**
+ * Finds the canon entry for an external (e.g. Open Library) book so it can be
+ * upgraded to the full public-domain text. Requires the author surname to
+ * match exactly and the normalized titles to overlap, so modern retellings
+ * ("Pride and Prejudice and Zombies") never hijack a classic's identity.
+ * Books first published after 1932 are skipped outright — they cannot be the
+ * same work as a Project Gutenberg text.
+ */
+export function findCanonMatch(
+  title: string,
+  author: string,
+  publishedYear?: number
+): GutenbergCanonEntry | null {
+  if (publishedYear && publishedYear > 1932) return null;
+
+  const ct = norm(title);
+  if (!ct) return null;
+  const cs = authorSurname(author);
+  if (!cs) return null;
+
+  let best: { entry: GutenbergCanonEntry; score: number } | null = null;
+  for (const idx of getMatchIndex()) {
+    if (idx.s !== cs) continue;
+    let score = 0;
+    if (idx.t === ct) score = 3;
+    else if (idx.t.startsWith(ct) || ct.startsWith(idx.t)) score = 2;
+    else if (idx.t.includes(ct) || ct.includes(idx.t)) score = 1;
+    if (score > 0 && (!best || score > best.score)) best = { entry: idx.entry, score };
+  }
+  return best?.entry ?? null;
+}
+
 /** Maps a canon entry onto the storefront's 3D-compatible BookItem. */
 export function mapGutenbergToBookItem(entry: GutenbergCanonEntry): BookItem {
   const h = Math.abs(hashString(entry.t + '|' + entry.a));

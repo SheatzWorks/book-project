@@ -110,9 +110,11 @@ export function OpenBook3D({
     return () => clearTimeout(timer);
   }, [soundEnabled]);
 
-  // Textures for stationary spreads
+  // Textures for stationary spreads. The right page can be missing while the
+  // full text is still loading (single loading page) — fall back to the left
+  // page's data rather than handing undefined into the texture generator.
   const leftPageData = bookPages[currentSpreadIndex] || bookPages[0];
-  const rightPageData = bookPages[currentSpreadIndex + 1] || bookPages[1];
+  const rightPageData = bookPages[currentSpreadIndex + 1] || bookPages[1] || leftPageData;
 
   const leftPageTexture = useMemo(
     () => createOpenPageTexture(book, leftPageData, true),

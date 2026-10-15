@@ -343,10 +343,20 @@ export interface PageContent {
  */
 export function createOpenPageTexture(
   book: BookItem,
-  page: PageContent,
+  page: PageContent | undefined,
   isLeftPage: boolean
 ): THREE.CanvasTexture {
-  const cacheKey = `open-page-${book.id}-${page.pageNumber}-${isLeftPage ? 'L' : 'R'}`;
+  // The reader can request a texture for a spread that doesn't exist yet
+  // (full text still loading, page 2 of a 1-page loading state). Render a
+  // quiet blank leaf instead of crashing the whole WebGL subtree.
+  const safePage: PageContent =
+    page ?? {
+      chapterHeading: undefined,
+      paragraphs: [],
+      pageNumber: 1,
+      totalPages: 1,
+    };
+  const cacheKey = `open-page-${book.id}-${safePage.pageNumber}-${isLeftPage ? 'L' : 'R'}`;
   if (textureCache.has(cacheKey)) {
     return textureCache.get(cacheKey)!;
   }
@@ -422,7 +432,7 @@ export function createOpenPageTexture(
     const headerX = isLeftPage ? leftMargin : 1600 - rightMargin;
     const headerText = isLeftPage
       ? book.title.toUpperCase()
-      : (page.chapterHeading || book.author).toUpperCase();
+      : (safePage.chapterHeading || book.author).toUpperCase();
     ctx.fillText(headerText, headerX, 150);
 
     // Header hairline rule
@@ -435,12 +445,12 @@ export function createOpenPageTexture(
 
     // 5. Chapter Heading (if page has a chapter heading)
     let textY = 290;
-    if (page.chapterHeading) {
+    if (safePage.chapterHeading) {
       ctx.fillStyle = '#050814';
       ctx.font = 'bold 46px "Georgia", serif';
       ctx.textAlign = 'center';
       const headingX = 1600 / 2 + (isLeftPage ? -35 : 35);
-      ctx.fillText(page.chapterHeading, headingX, textY);
+      ctx.fillText(safePage.chapterHeading, headingX, textY);
       textY += 60;
 
       // Small ornamental rule below chapter heading
@@ -462,9 +472,9 @@ export function createOpenPageTexture(
     const maxLines = Math.floor((2060 - textY) / lineHeight);
     let lineCount = 0;
 
-    for (let pIdx = 0; pIdx < page.paragraphs.length; pIdx++) {
+    for (let pIdx = 0; pIdx < safePage.paragraphs.length; pIdx++) {
       if (lineCount >= maxLines) break;
-      const para = page.paragraphs[pIdx];
+      const para = safePage.paragraphs[pIdx];
       const words = para.split(' ');
       let currentLine = '       '; // Indented opening
 
@@ -494,7 +504,7 @@ export function createOpenPageTexture(
     ctx.font = 'bold 30px "Georgia", serif';
     ctx.textAlign = isLeftPage ? 'left' : 'right';
     const footerX = isLeftPage ? leftMargin : 1600 - rightMargin;
-    ctx.fillText(`${page.pageNumber}`, footerX, 2140);
+    ctx.fillText(`${safePage.pageNumber}`, footerX, 2140);
   }
 
   const texture = new THREE.CanvasTexture(canvas);

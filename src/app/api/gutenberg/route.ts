@@ -24,8 +24,14 @@ export async function GET(request: NextRequest) {
     for (const url of UPSTREAM_URLS(id)) {
       try {
         const res = await fetch(url, {
-          signal: AbortSignal.timeout(12000),
-          headers: { Accept: 'text/plain' },
+          signal: AbortSignal.timeout(15000),
+          // Some CDNs in front of gutenberg.org throttle default runtime
+          // user agents; a normal browser UA keeps full-text fetches reliable.
+          headers: {
+            Accept: 'text/plain,*/*',
+            'User-Agent':
+              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+          },
         });
         if (res.ok) {
           raw = await res.text();

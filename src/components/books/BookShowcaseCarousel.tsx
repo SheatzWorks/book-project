@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BookItem, BookShowcaseCarouselProps } from '@/types/book';
 import { BookCarouselCanvas } from './BookCarouselCanvas';
 import { BookMetaOverlay } from './BookMetaOverlay';
@@ -28,30 +28,44 @@ export function BookShowcaseCarousel({
   const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
   const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  // Mount gate: deferred past hydration with a timeout (NOT rAF) so the 3D
+  // stage still mounts in tabs that produce no frames yet (background tabs).
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setMounted(true));
-    return () => cancelAnimationFrame(raf);
+    const t = setTimeout(() => setMounted(true), 0);
+    return () => clearTimeout(t);
   }, []);
 
   // When a new catalog replaces the old one (search / category change),
   // start at the front of the new list.
   const firstBookId = books && books.length > 0 ? books[0].id : null;
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setActiveIndex(0));
-    return () => cancelAnimationFrame(raf);
+    const t = setTimeout(() => setActiveIndex(0), 0);
+    return () => clearTimeout(t);
   }, [firstBookId]);
 
-  // Honor "Read 3D" requests: select the requested volume in the ring.
+  // Honor "Read 3D" requests: surface the volume in the ring AND open the
+  // 3D reader immediately — the catalog button must never just highlight.
+  // The nonce is consumed once: catalog appends replace the books array and
+  // must not re-open a reader the visitor already closed.
   // Runs after the first-book reset above so it wins when both fire together.
+  const lastOpenedNonceRef = useRef(-1);
   useEffect(() => {
     if (!openBookRequest || !books || books.length === 0) return;
+    if (openBookRequest.nonce === lastOpenedNonceRef.current) return;
+    lastOpenedNonceRef.current = openBookRequest.nonce;
     const idx = books.findIndex((b) => b.id === openBookRequest.book.id);
     if (idx < 0) return;
-    const raf = requestAnimationFrame(() => setActiveIndex(idx));
-    return () => cancelAnimationFrame(raf);
-  }, [openBookRequest, books]);
+    const t = setTimeout(() => {
+      setActiveIndex(idx);
+      setPdfReaderOpen(false);
+      setReadingBookIn3D(openBookRequest.book);
+      setCurrentSpread(0);
+      onBookSelect?.(openBookRequest.book);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [openBookRequest, books, onBookSelect]);
 
   if (!books || books.length === 0) {
     return (

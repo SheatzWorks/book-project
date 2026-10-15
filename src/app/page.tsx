@@ -30,16 +30,11 @@ import {
 } from 'lucide-react';
 
 // Heavy below-the-fold sections are split into their own chunks and fetched
-// after first paint — three.js stays inline for the hero, gsap and the
-// trailer engine no longer block the initial paint.
+// after first paint — three.js stays inline for the hero, the GSAP shelf no
+// longer blocks the initial paint.
 const GSAPReadingExperience = dynamic(() =>
   import('@/components/books/GSAPReadingExperience').then((m) => ({
     default: m.GSAPReadingExperience,
-  }))
-);
-const KineticBookTrailer = dynamic(() =>
-  import('@/components/books/KineticBookTrailer').then((m) => ({
-    default: m.KineticBookTrailer,
   }))
 );
 
@@ -828,10 +823,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 4. REMOTION KINETIC MOTION SHOWCASE */}
-      <KineticBookTrailer onOpenSample={handleOpenSample} />
-
-      {/* 5. GSAP READING EXPERIENCE */}
+      {/* 4. GSAP READING EXPERIENCE */}
       <GSAPReadingExperience
         books={books}
         onOpenSample={handleOpenSample}

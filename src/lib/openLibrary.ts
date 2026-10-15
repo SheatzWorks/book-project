@@ -99,7 +99,7 @@ export function mapOpenLibraryToBookItem(
     : '';
 
   const id = (doc.key || `ol-${Math.random().toString(36).substring(2, 9)}`).replace('/works/', 'ol-');
-  const year = doc.first_publish_year || doc.publish_year?.[0] || 1960;
+  const year = doc.first_publish_year || doc.publish_year?.[0];
   const pages = doc.number_of_pages_median || 340;
 
   // Derive genre
@@ -165,12 +165,12 @@ export function mapOpenLibraryToBookItem(
     description:
       (typeof doc.description === 'object' ? doc.description?.value : undefined) ||
       (typeof doc.description === 'string' ? doc.description : null) ||
-      `${doc.title} is an enduring masterwork by ${author}, originally published in ${year}. Preserved in the Open Library global archive and available for study and digital reading.`,
+      `${doc.title} is an enduring masterwork by ${author}${year ? `, originally published in ${year}` : ''}. Preserved in the Open Library global archive and available for study and digital reading.`,
     pages,
     pagesCount: pages,
     publishedYear: year,
     publisher: doc.publisher?.[0] || 'Open Library Archival Press',
-    isbn: isbn || 'OL-' + year,
+    isbn: isbn || (year ? 'OL-' + year : 'OL-Archival'),
     spineColor: palette.spine,
     coverColor: palette.cover,
     readingTime: `${Math.max(1, Math.round(pages / 50))}h ${Math.round((pages % 50) * 1.2)}m`,
@@ -181,16 +181,18 @@ export function mapOpenLibraryToBookItem(
     formats: ['Collector Clothbound', 'Hardcover', 'Paperback', 'Digital 3D Edition'],
     sampleExcerpt: {
       title: doc.title,
-      subtitle: `First published in ${year} by ${author}`,
+      subtitle: `First published in ${year ?? 'its original edition'} by ${author}`,
       chapters,
     },
   };
 }
 
 /**
- * Fetch books for a specific subject from Open Library with pagination support
+ * SERVER-SIDE subject fetch straight from Open Library. Used only by the
+ * /api/books route (absolute upstream URL required). The route enriches the
+ * result with full public-domain Gutenberg texts.
  */
-export async function fetchBooksBySubject(
+export async function fetchBooksBySubjectDirect(
   subject: string = 'science_fiction',
   limit: number = 24,
   offset: number = 0
@@ -199,16 +201,10 @@ export async function fetchBooksBySubject(
     const formattedSubject = subject.toLowerCase().replace(/\s+/g, '_');
     const url = `https://openlibrary.org/subjects/${encodeURIComponent(formattedSubject)}.json?limit=${limit}&offset=${offset}&details=true`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 7000);
-
     const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-      },
+      signal: AbortSignal.timeout(7000),
+      headers: { Accept: 'application/json' },
     });
-    clearTimeout(timeoutId);
 
     if (!res.ok) {
       throw new Error(`Open Library API responded with status ${res.status}`);
@@ -225,7 +221,7 @@ export async function fetchBooksBySubject(
       return mapped;
     }
   } catch (err) {
-    console.warn('Open Library API fetch failed or timed out, using curated archive:', err);
+    console.warn('Open Library subject fetch failed or timed out:', err);
   }
 
   // Graceful fallback to real curated books matching this genre or whole archive
@@ -240,9 +236,10 @@ export async function fetchBooksBySubject(
 }
 
 /**
- * Search Open Library by query string with pagination support
+ * SERVER-SIDE search straight from Open Library. Used only by the /api/books
+ * route (absolute upstream URL required).
  */
-export async function searchOpenLibrary(
+export async function searchOpenLibraryDirect(
   query: string,
   limit: number = 24,
   page: number = 1
@@ -253,14 +250,10 @@ export async function searchOpenLibrary(
     const offset = (page - 1) * limit;
     const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=${limit}&offset=${offset}&fields=key,title,author_name,first_publish_year,cover_i,number_of_pages_median,subject,first_sentence,publisher,isbn`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 7000);
-
     const res = await fetch(url, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(7000),
       headers: { Accept: 'application/json' },
     });
-    clearTimeout(timeoutId);
 
     if (!res.ok) throw new Error(`Search failed with status ${res.status}`);
 
@@ -273,7 +266,92 @@ export async function searchOpenLibrary(
 
     if (mapped.length > 0) return mapped;
   } catch (err) {
-    console.warn('Open Library search failed, searching curated books:', err);
+    console.warn('Open Library search failed:', err);
+  }
+
+  // Fallback search in curated real books
+  const q = query.toLowerCase();
+  return REAL_CURATED_BOOKS.filter(
+    (b) =>
+      b.title.toLowerCase().includes(q) ||
+      b.author.toLowerCase().includes(q) ||
+      b.genre.toLowerCase().includes(q)
+  );
+}
+
+/**
+ * CLIENT subject fetch. Goes through our own /api/books route so the server
+ * can enrich results with full public-domain Gutenberg texts and apply its
+ * timeouts + curated fallbacks. (A relative URL is invalid on the server,
+ * which is why the route uses the *Direct variants above instead.)
+ */
+export async function fetchBooksBySubject(
+  subject: string = 'science_fiction',
+  limit: number = 24,
+  offset: number = 0
+): Promise<BookItem[]> {
+  try {
+    const params = new URLSearchParams({
+      subject: subject.toLowerCase().replace(/\s+/g, '_'),
+      limit: String(limit),
+      offset: String(offset),
+    });
+    const res = await fetch(`/api/books?${params.toString()}`, {
+      signal: AbortSignal.timeout(15000),
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!res.ok) {
+      throw new Error(`Catalog API responded with status ${res.status}`);
+    }
+
+    const data: { books?: BookItem[] } = await res.json();
+    if (Array.isArray(data.books) && data.books.length > 0) {
+      return data.books;
+    }
+  } catch (err) {
+    console.warn('Catalog subject fetch failed or timed out, using curated archive:', err);
+  }
+
+  // Graceful fallback to real curated books matching this genre or whole archive
+  const genreMatch = GENRE_MAP[subject.toLowerCase().replace(/\s+/g, '_')];
+  if (genreMatch) {
+    const filtered = REAL_CURATED_BOOKS.filter(
+      (b) => b.genre.toLowerCase() === genreMatch.toLowerCase()
+    );
+    if (filtered.length > 0) return filtered;
+  }
+  return REAL_CURATED_BOOKS;
+}
+
+/**
+ * CLIENT search with pagination support. Routed through /api/books for canon
+ * enrichment (full public-domain texts).
+ */
+export async function searchOpenLibrary(
+  query: string,
+  limit: number = 24,
+  page: number = 1
+): Promise<BookItem[]> {
+  if (!query || query.trim() === '') return REAL_CURATED_BOOKS;
+
+  try {
+    const params = new URLSearchParams({
+      q: query,
+      limit: String(limit),
+      page: String(page),
+    });
+    const res = await fetch(`/api/books?${params.toString()}`, {
+      signal: AbortSignal.timeout(15000),
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!res.ok) throw new Error(`Search failed with status ${res.status}`);
+
+    const data: { books?: BookItem[] } = await res.json();
+    if (Array.isArray(data.books) && data.books.length > 0) return data.books;
+  } catch (err) {
+    console.warn('Catalog search failed, searching curated books:', err);
   }
 
   // Fallback search in curated real books
