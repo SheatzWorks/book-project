@@ -102,7 +102,7 @@ export function Book3D({
   // Materials
   const materials = useMemo(() => {
     const edgeColor = new THREE.Color(book.coverColor || '#1e293b');
-    const endpaperColor = new THREE.Color('#f1f5f9');
+    const endpaperColor = new THREE.Color('#f6f1e2');
 
     // 1. Front Cover Board Materials: [right, left, top, bottom, front, back]
     const frontBoardMaterials = [
@@ -407,7 +407,7 @@ export function Book3D({
           <meshBasicMaterial
             color="#000000"
             transparent
-            opacity={isActive ? (hovered ? 0.55 : 0.45) : 0.25}
+            opacity={isActive ? (hovered ? 0.3 : 0.24) : 0.14}
           />
         </mesh>
       </group>

@@ -4,9 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { BookItem, BookShowcaseCarouselProps } from '@/types/book';
 import { BookCarouselCanvas } from './BookCarouselCanvas';
 import { BookMetaOverlay } from './BookMetaOverlay';
-import { InstantSampleReader } from './InstantSampleReader';
 import { PdfDocumentReader } from './PdfDocumentReader';
-import { CheckCircle2 } from 'lucide-react';
 
 export function BookShowcaseCarousel({
   books = [],
@@ -17,7 +15,6 @@ export function BookShowcaseCarousel({
   cameraFov = 44,
   enableKeyboardNav = true,
   onBookSelect,
-  onQuickReadSample,
   openBookRequest,
   className = '',
 }: BookShowcaseCarouselProps) {
@@ -31,10 +28,6 @@ export function BookShowcaseCarousel({
   const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
   const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [sampleModalOpen, setSampleModalOpen] = useState(false);
-  const [sampleBook, setSampleBook] = useState<BookItem | null>(null);
-  const [wishlist, setWishlist] = useState<Record<string, boolean>>({});
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -97,50 +90,8 @@ export function BookShowcaseCarousel({
     setCurrentSpread(0);
   };
 
-  // Trigger quick read sample modal (2D fallback reader)
-  const handleQuickReadSample = (book: BookItem) => {
-    setSampleBook(book);
-    setSampleModalOpen(true);
-    onQuickReadSample?.(book);
-  };
-
-  // Shelf action
-  const handleAddToShelf = (book: BookItem) => {
-    showToast(`"${book.title}" added to your reading shelf.`);
-  };
-
-  // Wishlist toggle
-  const handleToggleWishlist = (book: BookItem) => {
-    const nextState = !wishlist[book.id];
-    setWishlist((prev) => ({ ...prev, [book.id]: nextState }));
-    showToast(
-      nextState
-        ? `Added "${book.title}" to your Wishlist`
-        : `Removed "${book.title}" from your Wishlist`
-    );
-  };
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((current) => (current === msg ? null : current));
-    }, 3500);
-  };
-
   return (
     <div className={`relative w-full overflow-hidden ${className}`}>
-      {/* Toast Notification Alert */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl bg-neutral-900/95 text-white border border-amber-500/40 shadow-2xl backdrop-blur-xl anim-toast-in"
-        >
-          <CheckCircle2 className="w-5 h-5 text-amber-400" />
-          <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
-      )}
-
       {/* 3D WebGL Canvas Layer (Infinite Loop + 3D Open Book) */}
       {mounted ? (
         <BookCarouselCanvas
@@ -164,7 +115,7 @@ export function BookShowcaseCarousel({
           enableKeyboardNav={enableKeyboardNav}
         />
       ) : (
-        <div className="w-full h-[480px] md:h-[540px] bg-neutral-950/40 animate-pulse rounded-2xl" />
+        <div className="w-full h-[480px] md:h-[540px] bg-[#ece3cd] animate-pulse rounded-2xl" />
       )}
 
       {/* Meta HUD & Controls Overlay with 3D & PDF Dual Formats */}
@@ -173,7 +124,6 @@ export function BookShowcaseCarousel({
         booksCount={books.length}
         activeIndex={safeActiveIndex}
         onActiveIndexChange={setActiveIndex}
-        onQuickReadSample={handleQuickReadSample}
         onOpen3DReader={handleOpen3DReader}
         onOpenPdfReader={handleOpenPdfReader}
         isReadingIn3D={!!readingBookIn3D}
@@ -188,8 +138,6 @@ export function BookShowcaseCarousel({
         onPrevSpread={() => {
           setSpreadNav((prev) => ({ dir: -1, nonce: (prev?.nonce ?? 0) + 1 }));
         }}
-        isWishlisted={!!wishlist[activeBook.id]}
-        onToggleWishlist={handleToggleWishlist}
       />
 
       {/* 1. PDF Document Reader Format */}
@@ -198,16 +146,6 @@ export function BookShowcaseCarousel({
         isOpen={pdfReaderOpen}
         onClose={() => setPdfReaderOpen(false)}
         onSwitchTo3D={handleSwitchTo3D}
-      />
-
-      {/* 2. 2D Instant Sample Reader Modal */}
-      <InstantSampleReader
-        book={sampleBook}
-        isOpen={sampleModalOpen}
-        onClose={() => setSampleModalOpen(false)}
-        onAddToShelf={handleAddToShelf}
-        onSwitchTo3D={handleSwitchTo3D}
-        onSwitchToPdf={handleOpenPdfReader}
       />
     </div>
   );

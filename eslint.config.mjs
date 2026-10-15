@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored third-party agent skill assets (Remotion pack) — not app code.
+    ".agents/**",
   ]),
 ]);
 

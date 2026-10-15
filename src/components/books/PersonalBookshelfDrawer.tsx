@@ -50,19 +50,19 @@ export function PersonalBookshelfDrawer({
     >
       <div
         ref={panelRef}
-        className={`w-full max-w-md h-full bg-[#1b1611] border-l border-neutral-800 text-neutral-200 shadow-2xl flex flex-col ${
+        className={`w-full max-w-md h-full bg-[#fbf6ea] border-l border-neutral-800 text-neutral-200 shadow-2xl flex flex-col ${
           visible ? 'anim-panel-in' : 'anim-panel-out'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-neutral-800 bg-neutral-950/80">
+        <div className="flex items-center justify-between p-5 border-b border-neutral-800 bg-[#f4edda]">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-amber-500/20 text-amber-600 border border-amber-500/30 flex items-center justify-center">
               <Library className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-serif text-base text-[#f4efe6]">My Personal Bookshelf</h3>
+              <h3 className="font-serif text-base text-[#2e261a]">My Personal Bookshelf</h3>
               <p className="text-[11px] font-mono text-neutral-400">
                 {bookshelf.length} {bookshelf.length === 1 ? 'Volume' : 'Volumes'} Acquired
               </p>
@@ -70,7 +70,7 @@ export function PersonalBookshelfDrawer({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-full text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-full text-neutral-400 hover:text-[#7a4a10] hover:bg-neutral-800 transition-colors cursor-pointer"
             aria-label="Close bookshelf"
           >
             <X className="w-5 h-5" />
@@ -109,14 +109,14 @@ export function PersonalBookshelfDrawer({
                     img.dataset.coverFallback = '1';
                     img.src = proceduralCover(book.title, book.author, book.genre, book.id);
                   }}
-                  className="w-14 h-20 object-cover rounded-lg bg-neutral-950 border border-neutral-800 shrink-0 shadow-md"
+                  className="w-14 h-20 object-cover rounded-lg bg-[#ece3cd] border border-neutral-800 shrink-0 shadow-md"
                 />
 
                 <div className="flex-1 min-w-0">
-                  <span className="text-[10px] font-mono uppercase text-amber-400">
+                  <span className="text-[10px] font-mono uppercase text-amber-600">
                     {book.genre}
                   </span>
-                  <h4 className="font-serif text-sm text-[#f4efe6] truncate leading-tight mt-0.5">
+                  <h4 className="font-serif text-sm text-[#2e261a] truncate leading-tight mt-0.5">
                     {book.title}
                   </h4>
                   <p className="text-[11px] text-neutral-400 truncate">by {book.author}</p>
@@ -127,7 +127,7 @@ export function PersonalBookshelfDrawer({
                         onClose();
                         onRead3D(book);
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-300 text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer border border-amber-400/30"
+                      className="px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-700 text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer border border-amber-400/30"
                     >
                       <BookOpen className="w-3 h-3" />
                       <span>3D</span>
@@ -139,12 +139,12 @@ export function PersonalBookshelfDrawer({
                       }}
                       className="px-2.5 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer border border-neutral-700"
                     >
-                      <FileText className="w-3 h-3 text-red-400" />
+                      <FileText className="w-3 h-3 text-red-600" />
                       <span>PDF</span>
                     </button>
                     <button
                       onClick={() => onRemoveFromShelf(book.id)}
-                      className="p-1 rounded text-neutral-500 hover:text-red-400 transition-colors ml-auto cursor-pointer"
+                      className="p-1 rounded text-neutral-500 hover:text-red-600 transition-colors ml-auto cursor-pointer"
                       title="Remove from bookshelf"
                       aria-label={`Remove ${book.title} from bookshelf`}
                     >
@@ -158,8 +158,8 @@ export function PersonalBookshelfDrawer({
         </div>
 
         {/* Footer info */}
-        <div className="p-4 border-t border-neutral-800/80 bg-neutral-950/60 text-[11px] font-mono text-neutral-500 text-center flex items-center justify-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+        <div className="p-4 border-t border-neutral-800/80 bg-[#f6efdd] text-[11px] font-mono text-neutral-500 text-center flex items-center justify-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5 text-amber-600" />
           <span>All acquired books remain permanently saved for offline study</span>
         </div>
       </div>

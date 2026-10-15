@@ -1,17 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --background: #14110c;
-  --foreground: #f4efe6;
-  --surface-warm: #1b1611;
-  --surface-elevated: #251e17;
-  --accent-gold: #e6af5d;
-  --accent-gold-hover: #f3c274;
-  --accent-gold-active: #cca14e;
-  --accent-gold-glow: rgba(230, 175, 93, 0.28);
-  --accent-amber: #d49b42;
+  --background: #f7f2e7;
+  --foreground: #2e261a;
+  --surface-warm: #f1e9d6;
+  --surface-elevated: #fdfaf2;
+  --accent-gold: #b45309;
+  --accent-gold-hover: #92400e;
+  --accent-gold-active: #8a3f10;
+  --accent-gold-glow: rgba(180, 83, 9, 0.2);
+  --accent-amber: #d97706;
   --accent-bronze: #8c5a2b;
-  --accent-oxide: #8a3a2b;
+  --accent-oxide: #9a3f2e;
 }
 
 @theme inline {
@@ -22,18 +22,19 @@
   --font-serif: var(--font-fraunces);
   --font-editorial: var(--font-newsreader);
   --font-display: var(--font-fraunces);
-  /* Warm neutral ramp — every surface, border and muted text built on
-     `neutral` picks up library-cloth warmth instead of cold gray. */
-  --color-neutral-100: #f2ece1;
-  --color-neutral-200: #e0d8cb;
-  --color-neutral-300: #c6bdb0;
-  --color-neutral-400: #a49a8c;
-  --color-neutral-500: #857b6e;
-  --color-neutral-600: #6b6156;
-  --color-neutral-700: #3f352a;
-  --color-neutral-800: #2e261d;
-  --color-neutral-900: #201a14;
-  --color-neutral-950: #17120d;
+  /* Warm neutral ramp — light "reading room" semantics. Surfaces are paper,
+     borders are hairline sand, text is deep coffee ink. `neutral-950` stays
+     near-black so ink-on-amber buttons keep their contrast. */
+  --color-neutral-100: #fbf7ec;
+  --color-neutral-200: #43382a;
+  --color-neutral-300: #6d5e49;
+  --color-neutral-400: #8d7c62;
+  --color-neutral-500: #a2927a;
+  --color-neutral-600: #b3a58c;
+  --color-neutral-700: #cbbda1;
+  --color-neutral-800: #e3d8c1;
+  --color-neutral-900: #fffdf7;
+  --color-neutral-950: #241c10;
 }
 
 html, body {
@@ -50,18 +51,16 @@ body {
   position: relative;
 }
 
-/* Ambient lamplight — gentle amber and oxblood pools layered over the whole
-   page so the dark theme reads as warm library depth, never flat black. */
+/* Fine laid-paper grain over the ivory page — like the surface of an
+   endpaper. Kept extremely faint so text contrast is untouched. */
 body::before {
-  content: '';
+  content: "";
   position: fixed;
   inset: 0;
-  z-index: 98;
   pointer-events: none;
-  background:
-    radial-gradient(1100px 640px at 12% -10%, rgba(230, 175, 93, 0.07), transparent 62%),
-    radial-gradient(950px 700px at 88% 110%, rgba(138, 58, 43, 0.11), transparent 58%),
-    radial-gradient(720px 520px at 55% 40%, rgba(140, 90, 43, 0.045), transparent 70%);
+  z-index: 99;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
 }
 
 .font-display {
@@ -85,14 +84,14 @@ body::before {
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Interactive Text Glow on Hover */
+/* Interactive Text emphasis on Hover */
 .hover-glow {
   transition: text-shadow 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94), color 0.25s ease;
 }
 
 .hover-glow:hover {
-  text-shadow: 0 0 16px rgba(230, 175, 93, 0.5), 0 0 32px rgba(230, 175, 93, 0.2);
-  color: #ffffff;
+  text-shadow: 0 1px 12px rgba(180, 83, 9, 0.25);
+  color: var(--accent-gold-hover);
 }
 
 /* Animated Left-to-Right Underline */
@@ -108,7 +107,7 @@ body::before {
   left: 0;
   width: 0%;
   height: 1.5px;
-  background: linear-gradient(90deg, #e6af5d, #fcebc7);
+  background: linear-gradient(90deg, #b45309, #d97706);
   transition: width 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
   border-radius: 2px;
 }
@@ -143,37 +142,26 @@ body::before {
   bottom: -2px;
   left: 0;
   height: 2px;
-  background: linear-gradient(90deg, #d49b42, #fcebc7, transparent);
+  background: linear-gradient(90deg, #b45309, #d97706, transparent);
   border-radius: 2px;
   animation: highlightSweep 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Subtle paper texture overlay */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 99;
-  opacity: 0.035;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
-}
-
-/* Editorial Glass & Specular highlight */
+/* Editorial Glass & Specular highlight — frosted paper panels */
 .editorial-glass {
-  background: rgba(18, 16, 14, 0.78);
+  background: rgba(255, 252, 243, 0.86);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(244, 239, 230, 0.08);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 20px 40px -15px rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(82, 63, 38, 0.14);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.75), 0 20px 40px -15px rgba(94, 70, 40, 0.22);
 }
 
 .editorial-glass-subtle {
-  background: rgba(22, 19, 17, 0.65);
+  background: rgba(255, 253, 246, 0.72);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(244, 239, 230, 0.06);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(82, 63, 38, 0.1);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.6);
 }
 
 /* Tabular figures for pricing and stats */
@@ -183,7 +171,7 @@ body::before {
 
 /* Gold foil sheen text */
 .gold-text-gradient {
-  background: linear-gradient(135deg, #fcebc7 0%, #e6af5d 50%, #b88233 100%);
+  background: linear-gradient(135deg, #92400e 0%, #b45309 50%, #d97706 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -261,6 +249,11 @@ body::before {
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
 .anim-fade-in { animation: fadeIn 0.2s ease-out both; }
 .anim-fade-out { animation: fadeOut 0.2s ease-in both; }
 .anim-toast-in { animation: slideTopIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; }
@@ -280,6 +273,18 @@ body::before {
      hundreds of catalog cards stay cheap to render and scroll. */
   content-visibility: auto;
   contain-intrinsic-size: auto 460px;
+}
+
+/* Loading placeholder shimmer for skeleton cards */
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #ece3cd 0%,
+    #f6f0e0 40%,
+    #ece3cd 80%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
 }
 
 /* Scrollable pill rows (genre filters) without a visible scrollbar track */
@@ -305,17 +310,17 @@ body::before {
 /* ── Browser surfaces: focus, selection, caret, scrollbars ── */
 
 :focus-visible {
-  outline: 2px solid rgba(230, 175, 93, 0.8);
+  outline: 2px solid rgba(180, 83, 9, 0.75);
   outline-offset: 2px;
 }
 
 ::selection {
-  background: rgba(230, 175, 93, 0.9);
-  color: #1c1917;
+  background: rgba(217, 119, 6, 0.85);
+  color: #241c10;
 }
 
 html {
-  scrollbar-color: #33291f #100d09;
+  scrollbar-color: #cbbda1 #f0e8d5;
   scrollbar-width: thin;
 }
 
@@ -325,17 +330,17 @@ html {
 }
 
 ::-webkit-scrollbar-track {
-  background: #100d09;
+  background: #f0e8d5;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #33291f;
+  background: #cbbda1;
   border-radius: 8px;
-  border: 2px solid #100d09;
+  border: 2px solid #f0e8d5;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #4a3c2c;
+  background: #a2927a;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -355,6 +360,9 @@ html {
   .page-turn-in {
     animation: none;
   }
+  .skeleton-shimmer {
+    animation: none;
+  }
   /* Line-draws resolve instantly to the finished static line (offset 0,
      otherwise the dash pattern would leave the wings hidden). */
   .flourish-wing path {
@@ -365,4 +373,3 @@ html {
     scroll-behavior: auto;
   }
 }
-

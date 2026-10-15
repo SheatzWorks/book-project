@@ -56,15 +56,11 @@ export function InstantSampleReader({
   // pages otherwise (or while the full text is still loading).
   const { pages: generatedPages } = useGutenbergPages(book);
 
-  const pages: string[] = React.useMemo(() => {
-    if (!book) return [];
-    if (generatedPages.length > 0) {
-      return generatedPages.map((p) => p.paragraphs.join('\n\n'));
-    }
-    return [book.description || 'Archival record.'];
-  }, [book, generatedPages]);
+  // Keep the structured pages so the running chapter heading tracks the
+  // page actually being read (real Gutenberg text carries its own headings).
+  const pageItems = React.useMemo(() => generatedPages, [generatedPages]);
 
-  const totalPages = pages.length;
+  const totalPages = pageItems.length;
   const progressPercent = totalPages > 0 ? Math.round(((currentPage + 1) / totalPages) * 100) : 0;
 
   // Reset page when book changes without setState in effect
@@ -96,12 +92,11 @@ export function InstantSampleReader({
 
   if (!mounted || !book) return null;
 
-  const chapterTitle = (() => {
-    if (book.sampleExcerpt?.chapters && book.sampleExcerpt.chapters[currentPage]) {
-      return book.sampleExcerpt.chapters[currentPage].heading;
-    }
-    return book.sampleExcerpt?.chapter || `Chapter ${currentPage + 1}`;
-  })();
+  const currentPageData = pageItems[currentPage];
+  const chapterTitle =
+    currentPageData?.chapterHeading ||
+    book.sampleExcerpt?.chapter ||
+    `Page ${currentPage + 1}`;
 
   // Theme styling configurations
   const themeStyles: Record<
@@ -145,14 +140,16 @@ export function InstantSampleReader({
   };
 
   const currentTheme = themeStyles[theme];
-  const pageText = pages[currentPage] ?? pages[pages.length - 1] ?? '';
+  const pageText = currentPageData
+    ? currentPageData.paragraphs.join('\n\n')
+    : book.description || 'Archival record.';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`Sample reader: ${book.title}`}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md ${
+      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-md ${
         visible ? 'anim-fade-in' : 'anim-fade-out'
       }`}
     >
@@ -162,7 +159,7 @@ export function InstantSampleReader({
       {/* Double-Bezel Reader Modal Shell */}
       <div
         ref={modalRef}
-        className={`reader-modal-inner relative z-10 w-full max-w-3xl h-[92vh] max-h-[840px] p-1.5 sm:p-2 rounded-[2rem] bg-gradient-to-b from-white/15 to-white/5 ring-1 ring-white/20 shadow-2xl flex flex-col ${
+        className={`reader-modal-inner relative z-10 w-full max-w-3xl h-[92vh] max-h-[840px] p-1.5 sm:p-2 rounded-[2rem] bg-gradient-to-b from-white/70 to-white/40 ring-1 ring-black/10 shadow-2xl flex flex-col ${
           visible ? 'anim-modal-in' : 'anim-modal-out'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -309,7 +306,7 @@ export function InstantSampleReader({
             {/* Chapter Header */}
             <div className="pb-5 border-b border-black/10 dark:border-white/10 text-center space-y-1">
               <span className="text-[11px] uppercase tracking-widest font-mono font-semibold text-amber-600 dark:text-amber-400">
-                Kindle Sample Chapter
+                Sample Chapter
               </span>
               <h3 className="text-xl sm:text-2xl font-serif font-normal tracking-tight">
                 {chapterTitle}

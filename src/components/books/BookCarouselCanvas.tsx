@@ -180,7 +180,7 @@ function CarouselScene({
   return (
     <>
       {/* Studio Lighting */}
-      <ambientLight intensity={0.9} color="#fbfbfd" />
+      <ambientLight intensity={1.05} color="#fbfbfd" />
 
       {/* Key Warm Sunlight / Studio Spot */}
       <directionalLight
@@ -201,9 +201,9 @@ function CarouselScene({
       <mesh position={[0, -1.26, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[22, 10]} />
         <meshStandardMaterial
-          color="#09090b"
+          color="#c9a878"
           roughness={0.85}
-          metalness={0.15}
+          metalness={0.05}
           transparent
           opacity={0.85}
         />
@@ -212,7 +212,7 @@ function CarouselScene({
       {/* Subtle shelf edge trim */}
       <mesh position={[0, -1.25, 0.6]}>
         <boxGeometry args={[16, 0.015, 0.02]} />
-        <meshBasicMaterial color="#f59e0b" transparent opacity={0.3} />
+        <meshBasicMaterial color="#b45309" transparent opacity={0.45} />
       </mesh>
 
       {/* MODE 1: Infinite Carousel Loop Orbital Ring */}

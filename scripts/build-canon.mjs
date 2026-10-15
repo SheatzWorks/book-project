@@ -111,7 +111,9 @@ while (collected.length < TARGET && pageNum <= MAX_PAGES && hasNext) {
 // Most-downloaded first: page 1 of the canon becomes the popular canon.
 collected.sort((x, y) => y.k - x.k);
 
-const canon = collected.map(({ k, ...rest }) => rest);
+// Strip the download-count key used for sorting before writing the catalog.
+for (const entry of collected) delete entry.k;
+const canon = collected;
 if (canon.length < 1000) {
   console.error(`FATAL: only ${canon.length} books collected (need >= 1000).`);
   process.exit(1);

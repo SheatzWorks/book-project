@@ -37,7 +37,6 @@ export function PdfDocumentReader({
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [viewMode, setViewMode] = useState<'double' | 'single'>('double');
   const [showThumbnails, setShowThumbnails] = useState(false);
-  const [searchQuery] = useState('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -61,15 +60,15 @@ export function PdfDocumentReader({
     return () => clearTimeout(t);
   }, [book?.id]);
 
-  const handleNext = () => {
+  const handleNext = React.useCallback(() => {
     const step = viewMode === 'double' ? 2 : 1;
     setCurrentPage((p) => Math.min(totalPages, p + step));
-  };
+  }, [totalPages, viewMode]);
 
-  const handlePrev = () => {
+  const handlePrev = React.useCallback(() => {
     const step = viewMode === 'double' ? 2 : 1;
     setCurrentPage((p) => Math.max(1, p - step));
-  };
+  }, [viewMode]);
 
   const handleZoomIn = () => {
     setZoomLevel((z) => Math.min(150, z + 15));
@@ -107,7 +106,7 @@ export function PdfDocumentReader({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, currentPage, totalPages, viewMode]);
+  }, [isOpen, currentPage, totalPages, viewMode, handleNext, handlePrev, onClose]);
 
   if (!mounted || !book) return null;
 
@@ -126,23 +125,23 @@ export function PdfDocumentReader({
       role="dialog"
       aria-modal="true"
       aria-label={`PDF Document: ${book.title}`}
-      className={`fixed inset-0 z-50 flex flex-col bg-[#211c17] text-neutral-100 select-none ${
+      className={`fixed inset-0 z-50 flex flex-col bg-[#f3ecdb] text-[#33291d] select-none ${
         visible ? 'anim-fade-in' : 'anim-fade-out'
       }`}
     >
       {/* 1. PDF DOCUMENT TOP TOOLBAR (Acrobat / Editorial Reader Standard) */}
-      <header className="h-14 bg-[#1b1613] border-b border-[#2d2e33] px-4 flex items-center justify-between gap-3 shrink-0 shadow-md">
+      <header className="h-14 bg-[#faf6ea] border-b border-[#e3d8c1] px-4 flex items-center justify-between gap-3 shrink-0 shadow-md">
         {/* Left: Book Meta & Document Type */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-600 shrink-0">
             <FileText className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-medium text-neutral-100 truncate">
+              <h3 className="text-sm font-medium text-[#2e261a] truncate">
                 {book.title}
               </h3>
-              <span className="hidden sm:inline-block text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-950/60 text-red-400 border border-red-800/60">
+              <span className="hidden sm:inline-block text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-300">
                 PDF Document
               </span>
             </div>
@@ -162,15 +161,15 @@ export function PdfDocumentReader({
                   onClose();
                   onSwitchTo3D(book);
                 }}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-md text-neutral-400 hover:text-amber-300 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1 rounded-md text-neutral-400 hover:text-amber-700 transition-colors cursor-pointer"
                 title="Switch to Interactive 3D Book Mode"
               >
-                <BookOpen className="w-3.5 h-3.5 text-amber-400" />
+                <BookOpen className="w-3.5 h-3.5 text-amber-600" />
                 <span>3D Book</span>
               </button>
             )}
-            <span className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-neutral-800 text-neutral-100 font-semibold shadow-sm">
-              <FileText className="w-3.5 h-3.5 text-red-400" />
+            <span className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-amber-400 text-neutral-950 font-semibold shadow-sm">
+              <FileText className="w-3.5 h-3.5 text-red-600" />
               <span>PDF Reader</span>
             </span>
           </div>
@@ -180,7 +179,7 @@ export function PdfDocumentReader({
             <button
               onClick={() => setViewMode('double')}
               className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                viewMode === 'double' ? 'bg-neutral-800 text-amber-300' : 'text-neutral-400 hover:text-neutral-200'
+                viewMode === 'double' ? 'bg-[#3a2f1d] text-[#f0c36a]' : 'text-neutral-400 hover:text-neutral-200'
               }`}
               title="Two-Page Book Spread"
             >
@@ -189,7 +188,7 @@ export function PdfDocumentReader({
             <button
               onClick={() => setViewMode('single')}
               className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                viewMode === 'single' ? 'bg-neutral-800 text-amber-300' : 'text-neutral-400 hover:text-neutral-200'
+                viewMode === 'single' ? 'bg-[#3a2f1d] text-[#f0c36a]' : 'text-neutral-400 hover:text-neutral-200'
               }`}
               title="Single Page Mode"
             >
@@ -209,7 +208,7 @@ export function PdfDocumentReader({
             </button>
             <button
               onClick={handleResetZoom}
-              className="px-1.5 font-mono text-[11px] text-neutral-300 hover:text-white cursor-pointer"
+              className="px-1.5 font-mono text-[11px] text-neutral-300 hover:text-[#7a4a10] cursor-pointer"
               title="Reset Zoom to 100%"
             >
               {zoomLevel}%
@@ -232,7 +231,7 @@ export function PdfDocumentReader({
             onClick={() => setShowThumbnails((prev) => !prev)}
             className={`p-2 rounded-lg border text-xs transition-colors cursor-pointer ${
               showThumbnails
-                ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                ? 'bg-amber-400/20 text-amber-700 border-amber-400/40'
                 : 'bg-neutral-900 border-neutral-700/60 text-neutral-400 hover:text-neutral-200'
             }`}
             title="Toggle Page Navigation Thumbnails"
@@ -249,14 +248,14 @@ export function PdfDocumentReader({
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 active:scale-95 text-neutral-200 text-xs font-medium border border-neutral-700/80 transition-all cursor-pointer"
             title="Download or open complete public domain PDF document"
           >
-            <Download className="w-3.5 h-3.5 text-amber-400" />
-            <span>Download PDF</span>
+            <Download className="w-3.5 h-3.5 text-amber-600" />
+            <span>Download Full Text</span>
           </a>
 
           {/* Close Reader */}
           <button
             onClick={onClose}
-            className="p-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-white transition-colors cursor-pointer border border-neutral-700/60"
+            className="p-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-[#7a4a10] transition-colors cursor-pointer border border-neutral-700/60"
             title="Close PDF Document (Esc)"
           >
             <X className="w-4 h-4" />
@@ -268,7 +267,7 @@ export function PdfDocumentReader({
       <div className="flex-1 flex overflow-hidden relative">
         {/* Left Thumbnails / Outline Drawer */}
         {showThumbnails && (
-          <aside className="w-64 bg-[#1b1613] border-r border-[#2d2e33] flex flex-col shrink-0 z-20 anim-sidebar-in">
+          <aside className="w-64 bg-[#faf6ea] border-r border-[#e3d8c1] flex flex-col shrink-0 z-20 anim-sidebar-in">
             <div className="p-3 border-b border-[#2d2e33] flex items-center justify-between text-xs font-mono text-neutral-400">
               <span>DOCUMENT PAGES ({totalPages})</span>
               <button
@@ -289,7 +288,7 @@ export function PdfDocumentReader({
                     onClick={() => setCurrentPage(p.pageNumber)}
                     className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer flex gap-3 items-center ${
                       isActive
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 ring-1 ring-amber-500/30'
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 ring-1 ring-amber-500/30'
                         : 'bg-neutral-900/60 border-neutral-800 text-neutral-400 hover:border-neutral-700'
                     }`}
                   >
@@ -314,7 +313,7 @@ export function PdfDocumentReader({
         {/* Viewport Scroll Canvas */}
         <main
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto overflow-x-auto flex items-center justify-center p-4 sm:p-8 bg-[#2a241d] relative"
+          className="flex-1 overflow-y-auto overflow-x-auto flex items-center justify-center p-4 sm:p-8 bg-[#e9e0c9] relative"
         >
           {/* Zoom Wrapper */}
           <div
@@ -333,7 +332,6 @@ export function PdfDocumentReader({
                 page={leftPage}
                 book={book}
                 isLeftPage={true}
-                searchQuery={searchQuery}
               />
             )}
 
@@ -343,7 +341,6 @@ export function PdfDocumentReader({
                 page={rightPage}
                 book={book}
                 isLeftPage={false}
-                searchQuery={searchQuery}
               />
             )}
           </div>
@@ -351,7 +348,7 @@ export function PdfDocumentReader({
       </div>
 
       {/* 3. PDF FOOTER PAGINATION BAR */}
-      <footer className="h-12 bg-[#1b1613] border-t border-[#2d2e33] px-4 flex items-center justify-between gap-3 text-xs text-neutral-400 shrink-0">
+      <footer className="h-12 bg-[#faf6ea] border-t border-[#e3d8c1] px-4 flex items-center justify-between gap-3 text-xs text-neutral-400 shrink-0">
         {/* Left: Quick Switcher to 3D */}
         <div className="flex items-center gap-2">
           {onSwitchTo3D && (
@@ -360,7 +357,7 @@ export function PdfDocumentReader({
                 onClose();
                 onSwitchTo3D(book);
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-400/10 hover:bg-amber-400/20 text-amber-300 text-xs font-medium border border-amber-400/30 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-400/10 hover:bg-amber-400/20 text-amber-700 text-xs font-medium border border-amber-400/30 transition-colors cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5" />
               <span>Read in 3D Volume</span>
@@ -392,7 +389,7 @@ export function PdfDocumentReader({
                   setCurrentPage(val);
                 }
               }}
-              className="w-10 text-center bg-transparent border-b border-neutral-700 focus:outline-none focus:border-amber-400 font-bold text-amber-300"
+              className="w-10 text-center bg-transparent border-b border-neutral-700 focus:outline-none focus:border-amber-400 font-bold text-amber-700"
             />
             <span className="text-neutral-500">/ {totalPages}</span>
           </div>
@@ -430,7 +427,6 @@ function PdfPageSheet({
   page: PageContent;
   book: BookItem;
   isLeftPage: boolean;
-  searchQuery?: string;
 }) {
   return (
     <article

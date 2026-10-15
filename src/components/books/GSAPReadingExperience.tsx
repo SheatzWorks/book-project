@@ -110,14 +110,14 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
       <section className="py-28 md:py-40 px-4 sm:px-6 max-w-4xl mx-auto text-center relative">
         <div className="flex items-center justify-center gap-2 mb-5">
           <span className="w-6 h-px bg-amber-400/40" />
-          <span className="text-xs font-mono text-amber-400 tracking-widest uppercase">
+          <span className="text-xs font-mono text-amber-600 tracking-widest uppercase">
             A Note from the Curators
           </span>
           <span className="w-6 h-px bg-amber-400/40" />
         </div>
         <p
           ref={textRevealRef}
-          className="text-2xl sm:text-3xl md:text-4xl lg:text-[42px] font-serif font-normal tracking-tight text-[#f4efe6] leading-[1.3] sm:leading-[1.35] text-balance"
+          className="text-2xl sm:text-3xl md:text-4xl lg:text-[42px] font-serif font-normal tracking-tight text-[#2e261a] leading-[1.3] sm:leading-[1.35] text-balance"
         >
           {manifestoWords.map((word, idx) => (
             <span key={idx} className="scrub-word inline-block mr-2.5 transition-colors">
@@ -133,7 +133,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
       {/* 2. Pinned Horizontal Shelf (Collector Editions with Human Staff Reviews) */}
       <section
         ref={pinnedSectionRef}
-        className="relative w-full overflow-hidden border-y border-neutral-800/80 bg-[#17130e] py-20"
+        className="relative w-full overflow-hidden border-y border-neutral-800/80 bg-[#f3ecda] py-20"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
@@ -144,7 +144,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
               <span className="text-xs text-neutral-500">•</span>
               <span className="text-xs text-neutral-400 font-medium">Essential Autumn Reading</span>
             </div>
-            <h3 className="text-2xl sm:text-3xl font-serif font-normal text-[#f4efe6] tracking-tight">
+            <h3 className="text-2xl sm:text-3xl font-serif font-normal text-[#2e261a] tracking-tight">
               Volumes our editors couldn&apos;t put down
             </h3>
           </div>
@@ -164,7 +164,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
               >
                 <div>
                   {/* Book Cover Image with spine lighting */}
-                  <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden mb-5 bg-neutral-950 shadow-inner border border-neutral-800/80">
+                  <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden mb-5 bg-[#ece3cd] shadow-inner border border-neutral-800/80">
                     <img
                       src={book.coverUrl}
                       alt={`Cover of ${book.title} by ${book.author}`}
@@ -183,17 +183,17 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
                     <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/60 via-white/10 to-transparent pointer-events-none" />
                     <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/90 via-transparent to-transparent" />
                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between">
-                      <span className="px-2.5 py-1 rounded-md text-[10px] font-mono uppercase bg-neutral-950/85 text-amber-300 backdrop-blur-md border border-neutral-700/60">
+                      <span className="px-2.5 py-1 rounded-md text-[10px] font-mono uppercase bg-neutral-950/85 text-[#f0c36a] backdrop-blur-md border border-neutral-700/60">
                         {book.bestsellerRank || book.genre}
                       </span>
-                      <span className="text-xs font-serif font-bold text-[#f4efe6] bg-neutral-950/85 px-2.5 py-0.5 rounded backdrop-blur-md border border-neutral-700/60 tabular-nums">
+                      <span className="text-xs font-serif font-bold text-[#f0c36a] bg-neutral-950/85 px-2.5 py-0.5 rounded backdrop-blur-md border border-neutral-700/60 tabular-nums">
                         {book.pages ? `${book.pages} pp` : book.gutenbergId ? 'Full Text' : 'Archive'}
                       </span>
                     </div>
                   </div>
 
                   {/* Title & Author */}
-                  <h4 className="text-xl font-serif font-normal text-[#f4efe6] tracking-tight group-hover:text-amber-200 transition-colors line-clamp-1">
+                  <h4 className="text-xl font-serif font-normal text-[#2e261a] tracking-tight group-hover:text-amber-200 transition-colors line-clamp-1">
                     {book.title}
                   </h4>
                   <p className="text-xs text-neutral-400 mt-0.5 font-normal">
@@ -202,7 +202,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
 
                   {/* Staff Review Note */}
                   <div className="mt-3.5 p-3.5 rounded-xl editorial-glass-subtle relative">
-                    <Quote className="w-3.5 h-3.5 text-amber-400/40 mb-1" />
+                    <Quote className="w-3.5 h-3.5 text-amber-600/50 mb-1" />
                     <p className="text-xs text-neutral-300 italic leading-relaxed font-serif font-normal">
                       &ldquo;{book.staffReview || book.description}&rdquo;
                     </p>
@@ -212,13 +212,13 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
                 {/* Practical Reading Details */}
                 <div className="mt-5 pt-4 border-t border-neutral-800/80 flex items-center justify-between text-xs text-neutral-400 font-sans">
                   <div className="flex items-center gap-1.5 font-mono text-neutral-400 tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                    <Clock className="w-3.5 h-3.5 text-amber-600" />
                     <span>{book.readingTime || `${book.pagesCount || 380} pages`}</span>
                   </div>
 
                   <button
                     onClick={() => onOpenSample(book)}
-                    className="inline-flex items-center gap-1.5 font-semibold text-amber-400 hover:text-amber-300 transition-colors cursor-pointer active:scale-95"
+                    className="inline-flex items-center gap-1.5 font-semibold text-amber-700 hover:text-amber-800 transition-colors cursor-pointer active:scale-95"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
                     Sample Excerpt
@@ -232,7 +232,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
 
       {/* 3. Infinite Marquee (Authentic Literary Acclaim) — one animated
           container, two identical copies so the -50% keyframe loops cleanly */}
-      <section className="py-12 border-b border-neutral-800/80 bg-[#14110c] overflow-hidden select-none">
+      <section className="py-12 border-b border-neutral-800/80 bg-[#f7f2e7] overflow-hidden select-none">
         <div className="relative flex overflow-x-hidden">
           <div className="flex w-max animate-marquee text-neutral-400 text-xs font-mono tracking-widest uppercase">
             {[0, 1].map((copy) => (

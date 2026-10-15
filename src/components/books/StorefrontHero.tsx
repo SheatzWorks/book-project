@@ -11,7 +11,6 @@ import { Play, Pause, Search } from 'lucide-react';
 
 interface StorefrontHeroProps {
   initialVariant?: CarouselVariant;
-  onOpenSample?: (book: BookItem) => void;
   selectedCategory?: string;
   onCategoryChange?: (category: string) => void;
   books?: BookItem[];
@@ -24,7 +23,6 @@ interface StorefrontHeroProps {
 
 export function StorefrontHero({
   initialVariant = 'perspective-flow',
-  onOpenSample,
   selectedCategory = 'All',
   onCategoryChange,
   books: externalBooks,
@@ -33,7 +31,7 @@ export function StorefrontHero({
   openBookRequest,
 }: StorefrontHeroProps) {
   const [variant, setVariant] = useState<CarouselVariant>(initialVariant);
-  const [autoRotate, setAutoRotate] = useState<boolean>(false);
+  const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [fetchedBooks, setFetchedBooks] = useState<BookItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
@@ -123,7 +121,7 @@ export function StorefrontHero({
   return (
     <section
       id="hero-3d"
-      className="relative w-full min-h-[660px] bg-[#14110c] text-neutral-100 overflow-hidden pt-8 pb-12 lg:pt-12 lg:pb-16 border-b border-neutral-800/60"
+      className="relative w-full min-h-[660px] bg-[#f7f2e7] text-[#33291d] overflow-hidden pt-8 pb-12 lg:pt-12 lg:pb-16 border-b border-neutral-800/60"
     >
       {/* Warm ambient depth lighting */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[720px] h-[320px] bg-amber-600/5 blur-[160px] pointer-events-none rounded-full" />
@@ -132,7 +130,7 @@ export function StorefrontHero({
         {/* Editorial Headline — staged entrance, disabled under reduced motion */}
         <div className="max-w-4xl mx-auto text-center mb-8 sm:mb-10">
           <div
-            className="anim-hero-in inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-[11px] font-mono uppercase tracking-[0.22em] bg-neutral-900/80 text-amber-300/90 border border-neutral-800 mb-4 shadow-sm"
+            className="anim-hero-in inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-[11px] font-mono uppercase tracking-[0.22em] bg-neutral-900/80 text-amber-700 border border-neutral-800 mb-4 shadow-sm"
             style={{ animationDelay: '40ms' }}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
@@ -140,7 +138,7 @@ export function StorefrontHero({
           </div>
 
           <h1
-            className="anim-hero-in text-[clamp(2.4rem,4.8vw,4.5rem)] font-serif tracking-tight text-[#f4efe6] leading-[1.1] text-balance cursor-default max-w-4xl mx-auto"
+            className="anim-hero-in text-[clamp(2.4rem,4.8vw,4.5rem)] font-serif tracking-tight text-[#2e261a] leading-[1.1] text-balance cursor-default max-w-4xl mx-auto"
             style={{ animationDelay: '120ms' }}
           >
             Timeless Literature in Real-Time 3D
@@ -182,7 +180,7 @@ export function StorefrontHero({
                 onClick={() => setVariant('perspective-flow')}
                 className={`px-3 py-1 rounded-full font-medium transition-all cursor-pointer ${
                   variant === 'perspective-flow'
-                    ? 'bg-white/10 text-[#f4efe6] font-semibold'
+                    ? 'bg-[#3a2f1d] text-[#f7f2e7] font-semibold'
                     : 'text-neutral-400 hover:text-neutral-200'
                 }`}
               >
@@ -192,7 +190,7 @@ export function StorefrontHero({
                 onClick={() => setVariant('book-shelf-flow')}
                 className={`px-3 py-1 rounded-full font-medium transition-all cursor-pointer ${
                   variant === 'book-shelf-flow'
-                    ? 'bg-white/10 text-[#f4efe6] font-semibold'
+                    ? 'bg-[#3a2f1d] text-[#f7f2e7] font-semibold'
                     : 'text-neutral-400 hover:text-neutral-200'
                 }`}
               >
@@ -206,12 +204,12 @@ export function StorefrontHero({
               aria-pressed={autoRotate}
               className={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer border ${
                 autoRotate
-                  ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                  ? 'bg-amber-400/20 text-amber-700 border-amber-400/40'
                   : 'editorial-glass-subtle text-neutral-400 border-neutral-800 hover:text-neutral-200'
               }`}
               title={autoRotate ? 'Pause gentle 3D rotation' : 'Enable gentle 3D rotation'}
             >
-              {autoRotate ? <Pause className="w-3 h-3 text-amber-400" /> : <Play className="w-3 h-3 text-neutral-400" />}
+              {autoRotate ? <Pause className="w-3 h-3 text-amber-600" /> : <Play className="w-3 h-3 text-neutral-400" />}
               <span>{autoRotate ? 'Rotating' : 'Auto Drift'}</span>
             </button>
           </div>
@@ -235,7 +233,7 @@ export function StorefrontHero({
         {/* 3D Book Showcase Carousel (Totally Unobstructed) */}
         <div className="relative">
           {isLoading && (
-            <div className="absolute top-4 right-4 z-30 px-3 py-1 rounded-full bg-neutral-900/90 text-amber-300 text-xs border border-neutral-800 flex items-center gap-2 font-mono shadow-xl animate-pulse">
+            <div className="absolute top-4 right-4 z-30 px-3 py-1 rounded-full bg-neutral-900/90 text-amber-700 text-xs border border-neutral-800 flex items-center gap-2 font-mono shadow-xl animate-pulse">
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
               <span>Fetching Open Library...</span>
             </div>
@@ -251,7 +249,6 @@ export function StorefrontHero({
             cameraFov={44}
             enableKeyboardNav={true}
             onBookSelect={undefined}
-            onQuickReadSample={onOpenSample}
           />
         </div>
 
@@ -259,7 +256,7 @@ export function StorefrontHero({
         <div className="mt-3 flex items-center justify-center gap-4 text-xs text-neutral-500 font-mono select-none text-center">
           <span>Drag or use Arrow keys to browse volumes</span>
           <span>•</span>
-          <span className="text-amber-400/80">Click cover to open in 3D</span>
+          <span className="text-amber-700/90">Click cover to open in 3D</span>
         </div>
       </div>
     </section>

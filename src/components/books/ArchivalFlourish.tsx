@@ -19,7 +19,7 @@ export function ArchivalFlourish({ className = '', label = 'ARCHIVAL FIRST EDITI
       <svg width="44" height="12" viewBox="0 0 44 12" fill="none" className="shrink-0 flourish-wing" aria-hidden="true">
         <path
           d="M0 6H34M34 6L28 1M34 6L28 11M42 6H44"
-          stroke="#e6af5d"
+          stroke="#c07f2e"
           strokeWidth="1.2"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -35,7 +35,7 @@ export function ArchivalFlourish({ className = '', label = 'ARCHIVAL FIRST EDITI
       <svg width="44" height="12" viewBox="0 0 44 12" fill="none" className="shrink-0 flourish-wing" aria-hidden="true">
         <path
           d="M44 6H10M10 6L16 1M10 6L16 11M2 6H0"
-          stroke="#e6af5d"
+          stroke="#c07f2e"
           strokeWidth="1.2"
           strokeLinecap="round"
           strokeLinejoin="round"

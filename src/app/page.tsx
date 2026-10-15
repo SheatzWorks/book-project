@@ -43,6 +43,31 @@ const KineticBookTrailer = dynamic(() =>
   }))
 );
 
+/** Loading placeholder matching the shelf card layout — shown while a
+ * search or category fetch is in flight so the grid never feels stuck. */
+function BookCardSkeleton() {
+  return (
+    <div className="p-1 rounded-2xl bg-neutral-900/60 border border-neutral-800/80 shadow-xl" aria-hidden="true">
+      <div className="h-full p-5 rounded-[calc(1rem-0.125rem)] bg-[#fffdf7]">
+        <div className="flex gap-4">
+          <div className="w-24 h-36 shrink-0 rounded-lg skeleton-shimmer" />
+          <div className="flex-1 min-w-0 space-y-2.5 py-1">
+            <div className="h-2.5 w-16 rounded-full skeleton-shimmer" />
+            <div className="h-4 w-3/4 rounded skeleton-shimmer" />
+            <div className="h-3 w-1/2 rounded skeleton-shimmer" />
+            <div className="h-3 w-2/3 rounded skeleton-shimmer" />
+            <div className="h-5 w-24 rounded-full skeleton-shimmer" />
+          </div>
+        </div>
+        <div className="mt-5 pt-3.5 border-t border-neutral-800/80 flex gap-2">
+          <div className="h-7 flex-1 rounded-xl skeleton-shimmer" />
+          <div className="h-7 flex-1 rounded-xl skeleton-shimmer" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -258,14 +283,15 @@ export default function HomePage() {
     }
   };
 
-  // Dynamic category counts
+  // Dynamic category counts — computed from the live catalog so the badges
+  // reflect what is actually displayed (curated picks + open-library canon).
   const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { All: REAL_CURATED_BOOKS.length };
-    REAL_CURATED_BOOKS.forEach((b) => {
+    const counts: Record<string, number> = { All: books.length };
+    books.forEach((b) => {
       counts[b.genre] = (counts[b.genre] || 0) + 1;
     });
     return counts;
-  }, []);
+  }, [books]);
 
   const handleOpenSample = (book: BookItem) => {
     setSampleBook(book);
@@ -341,7 +367,7 @@ export default function HomePage() {
   return (
     <main
       id="main-content"
-      className="overflow-x-hidden w-full max-w-full min-h-[100dvh] bg-[#14110c] text-neutral-200 selection:bg-amber-400 selection:text-neutral-950 font-sans"
+      className="overflow-x-hidden w-full max-w-full min-h-[100dvh] bg-[#f7f2e7] text-neutral-200 selection:bg-amber-400 selection:text-neutral-950 font-sans"
     >
       {/* Reading progress hairline — driven imperatively (no re-renders) */}
       <div
@@ -356,24 +382,24 @@ export default function HomePage() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl editorial-glass text-white shadow-2xl anim-toast-in border border-neutral-800"
+          className="fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl editorial-glass text-[#2e261a] shadow-2xl anim-toast-in border border-neutral-800"
         >
-          <CheckCircle2 className="w-5 h-5 text-amber-400" />
+          <CheckCircle2 className="w-5 h-5 text-amber-600" />
           <span className="text-sm font-medium">{toastMessage}</span>
         </div>
       )}
 
       {/* Floating Island Navigation */}
       <header className="fixed top-3 sm:top-5 left-0 right-0 z-50 px-3 sm:px-6 pointer-events-none">
-        <div className="max-w-6xl mx-auto h-14 sm:h-16 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-4 rounded-full border border-neutral-800/80 bg-[#14110c]/90 backdrop-blur-2xl shadow-2xl pointer-events-auto ring-1 ring-white/5">
+        <div className="max-w-6xl mx-auto h-14 sm:h-16 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-4 rounded-full border border-neutral-800/80 bg-[#faf5e9]/90 backdrop-blur-2xl shadow-2xl pointer-events-auto ring-1 ring-white/5">
           {/* Brand Mark */}
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-neutral-950 font-bold shadow-md shadow-amber-500/20">
               <Library className="w-4 h-4" />
             </div>
             <div className="flex items-baseline gap-1.5 sm:gap-2">
-              <span className="font-serif font-semibold tracking-[0.14em] text-sm sm:text-base md:text-lg text-[#f4efe6]">
-                BIBLIOTHECA <span className="font-mono font-medium text-amber-400 text-[10px] sm:text-xs tracking-widest px-1.5 py-0.5 rounded-full bg-amber-400/10 border border-amber-400/20">3D</span>
+              <span className="font-serif font-semibold tracking-[0.14em] text-sm sm:text-base md:text-lg text-[#2e261a]">
+                BIBLIOTHECA <span className="font-mono font-medium text-amber-600 text-[10px] sm:text-xs tracking-widest px-1.5 py-0.5 rounded-full bg-amber-400/10 border border-amber-400/20">3D</span>
               </span>
               <span className="text-[10px] text-neutral-500 font-mono hidden lg:inline tracking-widest uppercase">
                 1000s of Books
@@ -398,7 +424,7 @@ export default function HomePage() {
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 p-1 rounded-full text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors cursor-pointer"
+                className="absolute right-2.5 p-1 rounded-full text-neutral-400 hover:text-[#7a4a10] hover:bg-neutral-800 transition-colors cursor-pointer"
                 title="Clear search"
                 aria-label="Clear search"
               >
@@ -412,10 +438,10 @@ export default function HomePage() {
             {/* My Bookshelf Drawer Trigger */}
             <button
               onClick={() => setIsBookshelfOpen(true)}
-              className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-300 hover:text-white border border-neutral-700/80 text-xs font-mono transition-all cursor-pointer shadow-sm"
+              className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-300 hover:text-[#7a4a10] border border-neutral-700/80 text-xs font-mono transition-all cursor-pointer shadow-sm"
               title="View your acquired personal library"
             >
-              <Bookmark className="w-3.5 h-3.5 text-amber-400" />
+              <Bookmark className="w-3.5 h-3.5 text-amber-600" />
               <span className="hidden md:inline">My Bookshelf</span>
               {bookshelf.length > 0 && (
                 <span className="w-4 h-4 rounded-full bg-amber-400 text-neutral-950 font-bold text-[10px] flex items-center justify-center">
@@ -427,9 +453,9 @@ export default function HomePage() {
             {/* Random Volume Button */}
             <button
               onClick={handleRandomVolume}
-              className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-400/15 hover:bg-amber-400/25 active:scale-95 text-amber-300 font-medium transition-all border border-amber-400/30 cursor-pointer text-xs"
+              className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-400/15 hover:bg-amber-400/25 active:scale-95 text-amber-700 font-medium transition-all border border-amber-400/30 cursor-pointer text-xs"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
               <span className="hidden sm:inline">Random</span>
             </button>
           </div>
@@ -442,7 +468,6 @@ export default function HomePage() {
           books={books}
           selectedCategory={selectedCategory}
           onCategoryChange={setSelectedCategory}
-          onOpenSample={handleOpenSample}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           openBookRequest={openBookRequest}
@@ -451,7 +476,7 @@ export default function HomePage() {
 
       {/* Literary Laurels Infinite Marquee — two identical copies so the -50%
           keyframe loops seamlessly */}
-      <div className="w-full py-6 border-y border-neutral-800/80 bg-[#0d0a07] overflow-hidden">
+      <div className="w-full py-6 border-y border-neutral-800/80 bg-[#f1e9d5] overflow-hidden">
         <div className="animate-marquee whitespace-nowrap flex text-xs font-mono uppercase tracking-[0.25em] text-neutral-400">
           {[0, 1].map((copy) => (
             <div
@@ -495,7 +520,7 @@ export default function HomePage() {
             <div className="mb-3">
               <ArchivalFlourish label="OPEN ARCHIVE CANON • 1000s OF VOLUMES" />
             </div>
-            <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#f4efe6]">
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#2e261a]">
               Real Books, Free to Read
             </h2>
             <p className="text-sm text-neutral-400 mt-2 max-w-xl leading-relaxed font-sans font-normal">
@@ -541,15 +566,15 @@ export default function HomePage() {
           <div className="mb-6 p-4 rounded-2xl editorial-glass-subtle flex items-center justify-between gap-4 border border-neutral-800">
             <div className="flex items-center gap-2 text-xs text-neutral-300">
               <span className="text-neutral-500 font-mono">Open Library Query:</span>
-              <span className="px-2.5 py-1 rounded-lg bg-amber-400/20 text-amber-300 font-semibold font-mono text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-amber-400/20 text-amber-700 font-semibold font-mono text-xs">
                 &ldquo;{searchQuery}&rdquo;
               </span>
               <span className="text-neutral-500">•</span>
-              <span className="text-amber-400 font-semibold">{books.length} volumes found</span>
+              <span className="text-amber-600 font-semibold">{books.length} volumes found</span>
             </div>
             <button
               onClick={handleResetFilters}
-              className="text-xs text-neutral-400 hover:text-amber-300 transition-colors flex items-center gap-1 cursor-pointer font-mono"
+              className="text-xs text-neutral-400 hover:text-amber-700 transition-colors flex items-center gap-1 cursor-pointer font-mono"
             >
               <X className="w-3.5 h-3.5" />
               Reset all
@@ -560,10 +585,10 @@ export default function HomePage() {
         {/* Empty State vs Book Shelf Cards */}
         {books.length === 0 ? (
           <div className="p-12 sm:p-16 rounded-3xl editorial-glass border border-dashed border-neutral-800 text-center max-w-xl mx-auto space-y-4 my-8">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-600 flex items-center justify-center mx-auto">
               <Compass className="w-6 h-6" />
             </div>
-            <h3 className="text-xl font-serif text-[#f4efe6]">
+            <h3 className="text-xl font-serif text-[#2e261a]">
               No matching volumes located in archive
             </h3>
             <p className="text-xs text-neutral-400 leading-relaxed">
@@ -580,20 +605,25 @@ export default function HomePage() {
         ) : (
           <>
             {/* Shelf Cards with Clean Archival Presentation */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {books.map((book, cardIndex) => (
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
+              aria-busy={isSearching || isLoadingMore}
+            >
+              {isSearching
+                ? Array.from({ length: 6 }).map((_, i) => <BookCardSkeleton key={`sk-${i}`} />)
+                : books.map((book, cardIndex) => (
                 <div
                   key={book.id}
                   className="shelf-book-card group relative p-1 rounded-2xl bg-neutral-900/60 border border-neutral-800/80 hover:border-amber-400/40 transition-all duration-300 shadow-xl"
                   style={{ '--card-index': Math.min(cardIndex, 15) } as React.CSSProperties}
                 >
-                  <article className="h-full flex flex-col justify-between p-5 rounded-[calc(1rem-0.125rem)] bg-[#1b1611]">
+                  <article className="h-full flex flex-col justify-between p-5 rounded-[calc(1rem-0.125rem)] bg-[#fffdf7]">
                     <div>
                       <div className="flex gap-4">
                         {/* Book Thumbnail Cover */}
                         <div
                           onClick={() => handleOpenSample(book)}
-                          className="relative w-24 h-36 shrink-0 rounded-lg overflow-hidden shadow-lg group-hover:scale-105 transition-transform duration-300 cursor-pointer bg-neutral-950 border border-neutral-800"
+                          className="relative w-24 h-36 shrink-0 rounded-lg overflow-hidden shadow-lg group-hover:scale-105 transition-transform duration-300 cursor-pointer bg-[#ece3cd] border border-neutral-800"
                         >
                           <img
                             src={book.coverUrl}
@@ -618,16 +648,16 @@ export default function HomePage() {
                         {/* Information */}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-1 mb-1">
-                            <span className="text-[10px] font-medium text-amber-300/80 tracking-wider uppercase font-mono">
+                            <span className="text-[10px] font-medium text-amber-700 tracking-wider uppercase font-mono">
                               {book.genre}
                             </span>
-                            <div className="flex items-center gap-1 text-[11px] font-mono text-amber-400 font-semibold">
-                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                            <div className="flex items-center gap-1 text-[11px] font-mono text-amber-600 font-semibold">
+                              <Star className="w-3 h-3 fill-amber-500 text-amber-600" />
                               <span>{book.rating.toFixed(1)}</span>
                             </div>
                           </div>
 
-                          <h3 className="font-serif font-normal text-[#f4efe6] text-lg leading-snug line-clamp-1 group-hover:text-amber-200 transition-colors">
+                          <h3 className="font-serif font-normal text-[#2e261a] text-lg leading-snug line-clamp-1 group-hover:text-amber-200 transition-colors">
                             {book.title}
                           </h3>
                           <p className="text-xs text-neutral-400 mt-0.5 font-normal">
@@ -651,7 +681,7 @@ export default function HomePage() {
                             <span
                               className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                                 book.gutenbergId
-                                  ? 'bg-amber-500/10 text-amber-300 border-amber-400/30'
+                                  ? 'bg-amber-500/10 text-amber-700 border-amber-400/30'
                                   : 'bg-neutral-800/60 text-neutral-400 border-neutral-700/60'
                               }`}
                             >
@@ -671,7 +701,7 @@ export default function HomePage() {
                           className="group/btn flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-200 text-xs font-medium transition-all cursor-pointer border border-neutral-800"
                           title="Read in interactive 3D physical book"
                         >
-                          <BookOpen className="w-3 h-3 text-amber-400" />
+                          <BookOpen className="w-3 h-3 text-amber-600" />
                           <span>Read 3D</span>
                         </button>
                         <button
@@ -679,7 +709,7 @@ export default function HomePage() {
                           className="group/btn flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-300 text-xs font-medium transition-all cursor-pointer border border-neutral-800"
                           title="Read in PDF document format"
                         >
-                          <FileText className="w-3 h-3 text-red-400" />
+                          <FileText className="w-3 h-3 text-red-600" />
                           <span>Read PDF</span>
                         </button>
                       </div>
@@ -688,6 +718,15 @@ export default function HomePage() {
                 </div>
               ))}
             </div>
+
+            {/* Tail skeletons while the next catalog page is fetching */}
+            {isLoadingMore && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-6">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <BookCardSkeleton key={`sk-more-${i}`} />
+                ))}
+              </div>
+            )}
 
             {/* Load More Volumes (Infinite Pagination Engine) */}
             <div className="mt-14 text-center space-y-3">
@@ -700,7 +739,7 @@ export default function HomePage() {
               <button
                 onClick={handleLoadMore}
                 disabled={isLoadingMore}
-                className="inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-200 hover:text-white text-xs font-semibold transition-all border border-neutral-700/80 cursor-pointer shadow-xl disabled:opacity-50"
+                className="inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-200 hover:text-[#7a4a10] text-xs font-semibold transition-all border border-neutral-700/80 cursor-pointer shadow-xl disabled:opacity-50"
               >
                 {isLoadingMore ? (
                   <>
@@ -709,7 +748,7 @@ export default function HomePage() {
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                     <span>Load 24 More Real Books</span>
                   </>
                 )}
@@ -720,13 +759,13 @@ export default function HomePage() {
       </section>
 
       {/* 3. PHYSICAL ARCHIVE & TYPOGRAPHIC EXCELLENCE BENTO */}
-      <section className="border-t border-neutral-800/80 bg-[#191410] py-24 md:py-36">
+      <section className="border-t border-neutral-800/80 bg-[#f3ecda] py-24 md:py-36">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="mb-12 max-w-3xl">
-            <span className="text-xs font-mono text-amber-400 tracking-wider uppercase mb-2 block">
+            <span className="text-xs font-mono text-amber-600 tracking-wider uppercase mb-2 block">
               Digital Preservation Craft
             </span>
-            <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#f4efe6]">
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#2e261a]">
               The Craft of Physical Books in Digital Form
             </h2>
             <p className="text-sm text-neutral-400 mt-2.5 max-w-xl leading-relaxed">
@@ -736,13 +775,13 @@ export default function HomePage() {
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
             {/* Card 1: 3D Hardcover Physics */}
-            <div className="md:col-span-8 p-6 sm:p-8 rounded-3xl bg-[#1e1913] border border-neutral-800/80 shadow-2xl flex flex-col justify-between">
+            <div className="md:col-span-8 p-6 sm:p-8 rounded-3xl bg-[#fffdf7] border border-neutral-800/80 shadow-2xl flex flex-col justify-between">
               <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25 mb-4">
-                  <BookMarked className="w-3.5 h-3.5 text-amber-400" />
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-700 border border-amber-500/25 mb-4">
+                  <BookMarked className="w-3.5 h-3.5 text-amber-600" />
                   WebGL Physics &amp; Texture Engine
                 </div>
-                <h3 className="text-2xl sm:text-3xl font-serif font-normal text-[#f4efe6] tracking-tight leading-tight">
+                <h3 className="text-2xl sm:text-3xl font-serif font-normal text-[#2e261a] tracking-tight leading-tight">
                   Beveled cloth boards, textured spines &amp; paper edges
                 </h3>
                 <p className="text-neutral-400 text-sm mt-3 max-w-xl leading-relaxed">
@@ -751,29 +790,29 @@ export default function HomePage() {
               </div>
 
               <div className="mt-8 pt-6 border-t border-neutral-800/80 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs font-mono">
-                <div className="p-3 rounded-xl bg-neutral-950/80 border border-neutral-800">
-                  <span className="text-amber-400 block text-[10px]">CYLINDER GEOMETRY</span>
+                <div className="p-3 rounded-xl bg-[#f6efdd] border border-neutral-800">
+                  <span className="text-amber-600 block text-[10px]">CYLINDER GEOMETRY</span>
                   <span className="text-neutral-200 mt-1 block">Curved Book Spines</span>
                 </div>
-                <div className="p-3 rounded-xl bg-neutral-950/80 border border-neutral-800">
-                  <span className="text-amber-400 block text-[10px]">PROCEDURAL CANVASES</span>
+                <div className="p-3 rounded-xl bg-[#f6efdd] border border-neutral-800">
+                  <span className="text-amber-600 block text-[10px]">PROCEDURAL CANVASES</span>
                   <span className="text-neutral-200 mt-1 block">Foil Stamping</span>
                 </div>
-                <div className="p-3 rounded-xl bg-neutral-950/80 border border-neutral-800">
-                  <span className="text-amber-400 block text-[10px]">SPRING DYNAMICS</span>
+                <div className="p-3 rounded-xl bg-[#f6efdd] border border-neutral-800">
+                  <span className="text-amber-600 block text-[10px]">SPRING DYNAMICS</span>
                   <span className="text-neutral-200 mt-1 block">Fluid Coverflow</span>
                 </div>
               </div>
             </div>
 
             {/* Card 2: Open Library Global Public Access */}
-            <div className="md:col-span-4 p-6 sm:p-8 rounded-3xl bg-[#1e1913] border border-neutral-800/80 shadow-xl flex flex-col justify-between">
+            <div className="md:col-span-4 p-6 sm:p-8 rounded-3xl bg-[#fffdf7] border border-neutral-800/80 shadow-xl flex flex-col justify-between">
               <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25 mb-4">
-                  <Library className="w-3.5 h-3.5 text-amber-400" />
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-700 border border-amber-500/25 mb-4">
+                  <Library className="w-3.5 h-3.5 text-amber-600" />
                   Universal Access
                 </div>
-                <h3 className="font-serif font-normal text-[#f4efe6] text-xl">
+                <h3 className="font-serif font-normal text-[#2e261a] text-xl">
                   Open Library Digital Repository
                 </h3>
                 <p className="text-xs text-neutral-400 mt-3 leading-relaxed">
@@ -799,14 +838,14 @@ export default function HomePage() {
       />
 
       {/* 6. LITERARY INVITATION SECTION */}
-      <section className="py-24 md:py-36 px-4 sm:px-6 bg-[#0d0a07] border-b border-neutral-800/80 relative overflow-hidden">
+      <section className="py-24 md:py-36 px-4 sm:px-6 bg-[#efe6cf] border-b border-neutral-800/80 relative overflow-hidden">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[250px] bg-amber-500/5 blur-[160px] pointer-events-none rounded-full" />
         <div className="max-w-3xl mx-auto text-center space-y-6 relative z-10">
-          <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-mono uppercase tracking-widest bg-amber-500/10 text-amber-300 border border-amber-500/25">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+          <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-mono uppercase tracking-widest bg-amber-500/10 text-amber-700 border border-amber-500/25">
+            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
             Human Cultural Heritage
           </span>
-          <h2 className="text-3xl sm:text-5xl font-serif font-normal text-[#f4efe6] tracking-tight leading-tight text-balance">
+          <h2 className="text-3xl sm:text-5xl font-serif font-normal text-[#2e261a] tracking-tight leading-tight text-balance">
             Explore 1,000s of humanity&apos;s greatest stories.
           </h2>
           <p className="text-neutral-400 text-sm sm:text-base max-w-lg mx-auto leading-relaxed">
@@ -825,7 +864,7 @@ export default function HomePage() {
               onClick={handleRandomVolume}
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-neutral-900 hover:bg-neutral-800 text-neutral-200 font-semibold text-sm transition-all cursor-pointer border border-neutral-700/60"
             >
-              <Sparkles className="w-4 h-4 text-amber-400" />
+              <Sparkles className="w-4 h-4 text-amber-600" />
               <span>Random Archival Book</span>
             </button>
           </div>
@@ -833,7 +872,7 @@ export default function HomePage() {
       </section>
 
       {/* Editorial Footer */}
-      <footer className="py-14 border-t border-neutral-800/80 bg-[#0e0b08] text-neutral-400 text-xs">
+      <footer className="py-14 border-t border-neutral-800/80 bg-[#f4edda] text-neutral-400 text-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8 pb-10 border-b border-neutral-800/60">
             <div className="space-y-3">
@@ -841,7 +880,7 @@ export default function HomePage() {
                 <div className="w-7 h-7 rounded-lg bg-amber-400 flex items-center justify-center text-neutral-950 font-bold">
                   <Library className="w-3.5 h-3.5" />
                 </div>
-                <span className="font-serif font-bold text-sm text-[#f4efe6]">
+                <span className="font-serif font-bold text-sm text-[#2e261a]">
                   BIBLIOTHECA 3D
                 </span>
               </div>
@@ -855,10 +894,10 @@ export default function HomePage() {
                 Archival Genres
               </h4>
               <ul className="space-y-2 text-neutral-400">
-                <li onClick={() => setSelectedCategory('Sci-Fi')} className="hover:text-amber-300 transition-colors cursor-pointer">Science Fiction</li>
-                <li onClick={() => setSelectedCategory('Classic Literature')} className="hover:text-amber-300 transition-colors cursor-pointer">Classic Literature</li>
-                <li onClick={() => setSelectedCategory('Philosophy')} className="hover:text-amber-300 transition-colors cursor-pointer">Philosophy &amp; Ethics</li>
-                <li onClick={() => setSelectedCategory('Mystery')} className="hover:text-amber-300 transition-colors cursor-pointer">Mystery &amp; Detective</li>
+                <li onClick={() => setSelectedCategory('Sci-Fi')} className="hover:text-amber-700 transition-colors cursor-pointer">Science Fiction</li>
+                <li onClick={() => setSelectedCategory('Classic Literature')} className="hover:text-amber-700 transition-colors cursor-pointer">Classic Literature</li>
+                <li onClick={() => setSelectedCategory('Philosophy')} className="hover:text-amber-700 transition-colors cursor-pointer">Philosophy &amp; Ethics</li>
+                <li onClick={() => setSelectedCategory('Mystery')} className="hover:text-amber-700 transition-colors cursor-pointer">Mystery &amp; Detective</li>
               </ul>
             </div>
 
@@ -885,7 +924,7 @@ export default function HomePage() {
                 onClick={scrollToTop}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg editorial-glass-subtle hover:bg-neutral-800 text-neutral-300 text-xs transition-all cursor-pointer border border-neutral-800"
               >
-                <ArrowUp className="w-3.5 h-3.5 text-amber-400" />
+                <ArrowUp className="w-3.5 h-3.5 text-amber-600" />
                 Return to top
               </button>
             </div>

@@ -1,6 +1,6 @@
 import type { BookItem } from '@/types/book';
 import canonData from '@/data/gutenberg-canon.json';
-import { proceduralCover } from '@/lib/uniqueCover';
+import { proceduralCover, hashString } from '@/lib/uniqueCover';
 
 /**
  * Server-side index of the Project Gutenberg canon (1000+ real,
@@ -21,15 +21,6 @@ export interface GutenbergCanonEntry {
 const CANON: GutenbergCanonEntry[] = canonData as GutenbergCanonEntry[];
 
 export const GUTENBERG_TOTAL = CANON.length;
-
-function hashString(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return hash;
-}
 
 /** Maps a canon entry onto the storefront's 3D-compatible BookItem. */
 export function mapGutenbergToBookItem(entry: GutenbergCanonEntry): BookItem {

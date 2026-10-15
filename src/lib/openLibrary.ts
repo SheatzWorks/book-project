@@ -1,6 +1,6 @@
 import { BookItem, BookChapter } from '@/types/book';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
-import { proceduralCover } from '@/lib/uniqueCover';
+import { proceduralCover, hashString } from '@/lib/uniqueCover';
 
 export interface OpenLibraryDoc {
   key: string;
@@ -185,15 +185,6 @@ export function mapOpenLibraryToBookItem(
       chapters,
     },
   };
-}
-
-function hashString(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return hash;
 }
 
 /**

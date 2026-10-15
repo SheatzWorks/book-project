@@ -332,36 +332,15 @@ export function getBookPdfUrl(book: BookItem): string {
   if (EXTENDED_BOOK_LITERATURE[book.id]?.pdfUrl) {
     return EXTENDED_BOOK_LITERATURE[book.id].pdfUrl;
   }
+  // Project Gutenberg hosts an official format hub per ebook (PDF where a
+  // scan exists, EPUB/HTML always) — better than a blind search page.
+  if (book.gutenbergId) {
+    return `https://www.gutenberg.org/ebooks/${book.gutenbergId}`;
+  }
   // Universal Open Library / Archive.org PDF or reader fallback
   const cleanTitle = encodeURIComponent(book.title);
   const cleanAuthor = encodeURIComponent(book.author);
   return `https://archive.org/search.php?query=title%3A%28${cleanTitle}%29+AND+creator%3A%28${cleanAuthor}%29+AND+mediatype%3Atexts`;
-}
-
-/**
- * Returns the official Internet Archive / Open Library BookReader embed URL.
- * Renders all 200 - 500+ physical scanned pages with dual-spread flipping, zoom, and search.
- */
-export function getBookArchiveEmbedUrl(book: BookItem): string {
-  if (book.archiveOrgId) {
-    return `https://archive.org/embed/${book.archiveOrgId}?ui=embed`;
-  }
-  const fallbackIds: Record<string, string> = {
-    'ol-dune': 'frank-herbert-dune_202111',
-    'ol-1984': 'George-Orwell-1984',
-    'ol-fahrenheit-451': 'fahrenheit-451-ray-bradbury',
-    'ol-brave-new-world': 'brave-new-world_202103',
-    'ol-foundation': 'isaac-asimov-foundation-trilogy',
-    'ol-neuromancer': 'william-gibson-neuromancer',
-    'ol-pride-and-prejudice': 'prideprejudice00aust',
-    'ol-great-gatsby': 'the-great-gatsby_202102',
-    'ol-frankenstein': 'frankensteinormo00shel',
-    'ol-meditations': 'TheMeditationsOfMarcusAureliusAntoninus',
-    'ol-metamorphosis': 'metamorphosis0000kafk',
-    'ol-hound-baskervilles': 'houndofbaskervil00doyl_0',
-  };
-  const id = fallbackIds[book.id] || 'George-Orwell-1984';
-  return `https://archive.org/embed/${id}?ui=embed`;
 }
 
 /**

@@ -31,7 +31,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#14110c",
+  themeColor: "#f7f2e7",
 };
 
 export default function RootLayout({
@@ -44,7 +44,7 @@ export default function RootLayout({
       lang="en"
       className={`${plusJakarta.variable} ${fraunces.variable} ${newsreader.variable} ${geistMono.variable} h-full antialiased scroll-smooth`}
     >
-      <body className="min-h-full flex flex-col bg-[#100d09] text-neutral-200 font-sans">
+      <body className="min-h-full flex flex-col bg-[#f7f2e7] text-neutral-200 font-sans">
         {/* Warm the cover-image CDNs before the catalog renders. */}
         <link rel="preconnect" href="https://covers.openlibrary.org" />
         <link rel="preconnect" href="https://www.gutenberg.org" />

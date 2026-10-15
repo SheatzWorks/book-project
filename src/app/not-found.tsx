@@ -25,27 +25,27 @@ export default function NotFound() {
   }, [router]);
 
   return (
-    <main className="min-h-screen w-full bg-[#14110c] text-[#f4efe6] flex flex-col items-center justify-center p-6 relative overflow-hidden font-sans">
+    <main className="min-h-screen w-full bg-[#f7f2e7] text-[#2e261a] flex flex-col items-center justify-center p-6 relative overflow-hidden font-sans">
       {/* Background ambient lighting */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-amber-500/10 blur-[160px] pointer-events-none rounded-full" />
 
       <div className="relative z-10 max-w-lg w-full text-center space-y-6">
         {/* Archival Icon */}
-        <div className="anim-hero-in w-16 h-16 mx-auto rounded-3xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-300 shadow-xl shadow-amber-500/10">
+        <div className="anim-hero-in w-16 h-16 mx-auto rounded-3xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-700 shadow-xl shadow-amber-500/10">
           <BookOpen className="w-8 h-8" />
         </div>
 
         {/* 404 Headline */}
         <div className="space-y-2 anim-hero-in" style={{ animationDelay: '100ms' }}>
-          <span className="font-mono text-xs text-amber-400 tracking-[0.25em] uppercase block">
+          <span className="font-mono text-xs text-amber-600 tracking-[0.25em] uppercase block">
             Folio Not Located in Archive
           </span>
-          <h1 className="text-4xl sm:text-5xl font-serif font-normal text-[#f4efe6] tracking-tight">
+          <h1 className="text-4xl sm:text-5xl font-serif font-normal text-[#2e261a] tracking-tight">
             Volume Unindexed
           </h1>
           <p className="text-sm text-neutral-400 max-w-md mx-auto leading-relaxed">
             The page or manuscript you requested could not be found. Redirecting you to the main collection in{' '}
-            <span className="font-mono text-amber-300 font-bold">{countdown}s</span>...
+            <span className="font-mono text-amber-700 font-bold">{countdown}s</span>...
           </p>
         </div>
 

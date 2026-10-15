@@ -248,23 +248,25 @@ export function OpenBook3D({
     else navActionsRef.current.prev();
   }, [spreadNav]);
 
-  // Keyboard navigation for turning physical 3D book pages
+  // Keyboard navigation for turning physical 3D book pages. Turn handlers
+  // live in navActionsRef (mirrored every render above), so this listener
+  // can subscribe once per onClose without stale-closure gaps.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
       if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
-        handleNextPage();
+        navActionsRef.current.next();
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
-        handlePrevPage();
+        navActionsRef.current.prev();
       } else if (e.key === 'Escape') {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentSpreadIndex, isFlipping, bookPages.length, onClose]);
+  }, [onClose]);
 
   // Frame animation loop
   useFrame((state, delta) => {
@@ -328,7 +330,7 @@ export function OpenBook3D({
       {/* Table contact shadow beneath open book spread */}
       <mesh position={[0, -pageHeight / 2 - 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[pageWidth * 2.6, pageHeight * 1.4]} />
-        <meshBasicMaterial color="#000000" transparent opacity={0.4} />
+        <meshBasicMaterial color="#000000" transparent opacity={0.22} />
       </mesh>
 
       {/* 1. FIXED BACK COVER & BASE (+X side) */}

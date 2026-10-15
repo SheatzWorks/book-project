@@ -94,11 +94,13 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
   const fps = 30;
   const durationInFrames = 360; // 12 seconds total at 30 fps
 
+  // Pin scenes to featured-book IDs (not array indexes) so reordering
+  // REAL_CURATED_BOOKS can never silently change the trailer's lineup.
   const scenes = useMemo(
     () => [
       {
         id: 'scene-1',
-        bookIndex: 0, // Dune
+        bookId: 'ol-dune',
         startFrame: 0,
         endFrame: 120,
         title: 'Dune',
@@ -110,7 +112,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
       },
       {
         id: 'scene-2',
-        bookIndex: 1, // 1984
+        bookId: 'ol-1984',
         startFrame: 120,
         endFrame: 240,
         title: '1984',
@@ -122,7 +124,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
       },
       {
         id: 'scene-3',
-        bookIndex: 2, // Fahrenheit 451
+        bookId: 'ol-fahrenheit-451',
         startFrame: 240,
         endFrame: 360,
         title: 'Fahrenheit 451',
@@ -144,7 +146,10 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
   }, [frame, scenes]);
 
   const activeScene = scenes[activeSceneIndex];
-  const activeBook = FEATURED_BOOKS[activeScene.bookIndex] || FEATURED_BOOKS[0];
+  const activeBook = useMemo(
+    () => FEATURED_BOOKS.find((b) => b.id === activeScene.bookId) || FEATURED_BOOKS[0],
+    [activeScene]
+  );
   const sceneFrame = frame - activeScene.startFrame;
 
   // Sound triggering on scene cuts — keyed on the scene index, not an exact
@@ -212,13 +217,13 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
       {/* Section Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
         <div>
-          <div className="flex items-center gap-2 mb-2 text-xs font-mono text-amber-400/90 tracking-widest uppercase">
-            <Film className="w-3.5 h-3.5 text-amber-400" />
+          <div className="flex items-center gap-2 mb-2 text-xs font-mono text-amber-700/90 tracking-widest uppercase">
+            <Film className="w-3.5 h-3.5 text-amber-600" />
             <span>Kinetic Motion Showcase</span>
             <span className="text-neutral-700">•</span>
             <span>Remotion Frame Engine</span>
           </div>
-          <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#f4efe6]">
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#2e261a]">
             First Chapters in Motion
           </h2>
           <p className="text-sm text-neutral-400 mt-2 max-w-lg leading-relaxed font-sans">
@@ -247,7 +252,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
       {/* Main Motion Screen Canvas Container */}
       <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] md:aspect-[21/9] rounded-3xl overflow-hidden editorial-glass border border-neutral-800 shadow-2xl flex flex-col justify-between select-none">
         {/* Background Film Texture & Ambient Lighting */}
-        <div className="absolute inset-0 bg-[#100d09] pointer-events-none" />
+        <div className="absolute inset-0 bg-[#fbf7ec] pointer-events-none" />
         <div
           className="absolute inset-0 opacity-20 pointer-events-none transition-colors duration-700"
           style={{
@@ -259,10 +264,10 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
         <div
           className="absolute inset-0 pointer-events-none z-30 transition-opacity duration-150"
           style={{
-            opacity: transitionProgress * 0.85,
+            opacity: transitionProgress * 0.5,
             background:
-              'linear-gradient(135deg, rgba(245, 158, 11, 0.4) 0%, rgba(254, 243, 199, 0.2) 50%, rgba(0, 0, 0, 0.8) 100%)',
-            mixBlendMode: 'screen',
+              'linear-gradient(135deg, rgba(245, 158, 11, 0.35) 0%, rgba(254, 243, 199, 0.25) 50%, rgba(148, 106, 45, 0.28) 100%)',
+            
           }}
         />
 
@@ -276,8 +281,8 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
         >
           {/* Left Column: Kinetic Typography Quotes */}
           <div className="max-w-2xl space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono tracking-wider uppercase editorial-glass-subtle text-amber-300">
-              <Sparkles className="w-3 h-3 text-amber-400" />
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono tracking-wider uppercase editorial-glass-subtle text-amber-700">
+              <Sparkles className="w-3 h-3 text-amber-600" />
               <span>{activeScene.genre}</span>
             </div>
 
@@ -297,7 +302,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
                       transform: `translateY(${translateY}px)`,
                     }}
                   >
-                    <p className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-serif font-normal text-[#f4efe6] tracking-tight leading-tight">
+                    <p className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-serif font-normal text-[#2e261a] tracking-tight leading-tight">
                       {line}
                     </p>
                   </div>
@@ -316,7 +321,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
               <span className="text-neutral-600">•</span>
               <span>by {activeScene.author}</span>
               <span className="text-neutral-600 hidden sm:inline">•</span>
-              <span className="text-amber-400/90 italic font-serif hidden sm:inline">{activeScene.subtext}</span>
+              <span className="text-amber-700/90 italic font-serif hidden sm:inline">{activeScene.subtext}</span>
             </div>
           </div>
 
@@ -348,7 +353,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
               
               <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between">
-                <span className="text-[11px] font-mono font-bold text-amber-300">
+                <span className="text-[11px] font-mono font-bold text-[#f0c36a]">
                   {activeBook.gutenbergId ? 'Full Text • Free' : 'Open Archive'}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-sans font-semibold text-white bg-black/60 px-2 py-0.5 rounded backdrop-blur-md">
@@ -396,7 +401,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
 
               <button
                 onClick={() => setFrame(0)}
-                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 active:scale-95 transition-all cursor-pointer text-neutral-400 hover:text-white"
+                className="p-2 rounded-xl bg-black/5 hover:bg-black/10 active:scale-95 transition-all cursor-pointer text-neutral-400 hover:text-[#7a4a10]"
                 title="Restart composition"
                 aria-label="Restart composition"
               >
@@ -405,7 +410,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
 
               {/* Timecode & Frame Counter */}
               <div className="flex items-center gap-2 pl-2">
-                <span className="text-[#f4efe6] font-semibold tabular-nums">{formattedTimecode}</span>
+                <span className="text-[#2e261a] font-semibold tabular-nums">{formattedTimecode}</span>
                 <span className="text-neutral-600">•</span>
                 <span className="text-neutral-400 tabular-nums">
                   F{Math.round(frame)} / {durationInFrames}
@@ -415,14 +420,14 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
 
             {/* Playback Speed & Tactile Sound Toggle */}
             <div className="flex items-center gap-3">
-              <div className="flex items-center bg-black/40 rounded-lg p-0.5 border border-neutral-800">
+              <div className="flex items-center bg-black/5 rounded-lg p-0.5 border border-neutral-800">
                 {[0.5, 1, 1.5].map((s) => (
                   <button
                     key={s}
                     onClick={() => setSpeed(s)}
                     className={`px-2 py-0.5 rounded-md text-[11px] transition-all cursor-pointer ${
                       speed === s
-                        ? 'bg-amber-400/20 text-amber-300 font-bold border border-amber-400/30'
+                        ? 'bg-amber-400/20 text-amber-700 font-bold border border-amber-400/30'
                         : 'text-neutral-400 hover:text-neutral-200'
                     }`}
                   >
@@ -435,7 +440,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
                 onClick={() => setSoundEnabled(!soundEnabled)}
                 className={`p-2 rounded-xl border transition-all cursor-pointer ${
                   soundEnabled
-                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-700'
                     : 'bg-white/5 border-neutral-800 text-neutral-500 hover:text-neutral-300'
                 }`}
                 title={soundEnabled ? 'Mute scene page sound' : 'Enable tactile scene audio'}
