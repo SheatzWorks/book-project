@@ -18,12 +18,16 @@ export function BookShowcaseCarousel({
   enableKeyboardNav = true,
   onBookSelect,
   onQuickReadSample,
+  openBookRequest,
   className = '',
 }: BookShowcaseCarouselProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [readingBookIn3D, setReadingBookIn3D] = useState<BookItem | null>(null);
   const [currentSpread, setCurrentSpread] = useState(0);
-  const [totalSpreads, setTotalSpreads] = useState(8);
+  const [totalSpreads, setTotalSpreads] = useState(1);
+  // Signal for the HUD's Next/Prev Spread buttons — nonce distinguishes
+  // repeated presses of the same direction.
+  const [spreadNav, setSpreadNav] = useState<{ dir: number; nonce: number } | null>(null);
   const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
   const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -34,8 +38,27 @@ export function BookShowcaseCarousel({
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
+    const raf = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(raf);
   }, []);
+
+  // When a new catalog replaces the old one (search / category change),
+  // start at the front of the new list.
+  const firstBookId = books && books.length > 0 ? books[0].id : null;
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setActiveIndex(0));
+    return () => cancelAnimationFrame(raf);
+  }, [firstBookId]);
+
+  // Honor "Read 3D" requests: select the requested volume in the ring.
+  // Runs after the first-book reset above so it wins when both fire together.
+  useEffect(() => {
+    if (!openBookRequest || !books || books.length === 0) return;
+    const idx = books.findIndex((b) => b.id === openBookRequest.book.id);
+    if (idx < 0) return;
+    const raf = requestAnimationFrame(() => setActiveIndex(idx));
+    return () => cancelAnimationFrame(raf);
+  }, [openBookRequest, books]);
 
   if (!books || books.length === 0) {
     return (
@@ -81,8 +104,8 @@ export function BookShowcaseCarousel({
     onQuickReadSample?.(book);
   };
 
-  // 1-Click action
-  const handleBuy = (book: BookItem) => {
+  // Shelf action
+  const handleAddToShelf = (book: BookItem) => {
     showToast(`"${book.title}" added to your reading shelf.`);
   };
 
@@ -108,7 +131,11 @@ export function BookShowcaseCarousel({
     <div className={`relative w-full overflow-hidden ${className}`}>
       {/* Toast Notification Alert */}
       {toastMessage && (
-        <div className="fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl bg-neutral-900/95 text-white border border-amber-500/40 shadow-2xl backdrop-blur-xl animate-in slide-in-from-top-4 duration-300">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl bg-neutral-900/95 text-white border border-amber-500/40 shadow-2xl backdrop-blur-xl anim-toast-in"
+        >
           <CheckCircle2 className="w-5 h-5 text-amber-400" />
           <span className="text-sm font-medium">{toastMessage}</span>
         </div>
@@ -128,6 +155,7 @@ export function BookShowcaseCarousel({
             setCurrentSpread(spread);
             setTotalSpreads(total);
           }}
+          spreadNav={spreadNav}
           variant={variant}
           depthPerspective={depthPerspective}
           tiltSensitivity={tiltSensitivity}
@@ -155,12 +183,11 @@ export function BookShowcaseCarousel({
         currentSpread={currentSpread}
         totalSpreads={totalSpreads}
         onNextSpread={() => {
-          setCurrentSpread((prev) => Math.min((totalSpreads - 1) * 2, prev + 2));
+          setSpreadNav((prev) => ({ dir: 1, nonce: (prev?.nonce ?? 0) + 1 }));
         }}
         onPrevSpread={() => {
-          setCurrentSpread((prev) => Math.max(0, prev - 2));
+          setSpreadNav((prev) => ({ dir: -1, nonce: (prev?.nonce ?? 0) + 1 }));
         }}
-        onBuy={handleBuy}
         isWishlisted={!!wishlist[activeBook.id]}
         onToggleWishlist={handleToggleWishlist}
       />
@@ -178,7 +205,7 @@ export function BookShowcaseCarousel({
         book={sampleBook}
         isOpen={sampleModalOpen}
         onClose={() => setSampleModalOpen(false)}
-        onBuy={handleBuy}
+        onAddToShelf={handleAddToShelf}
         onSwitchTo3D={handleSwitchTo3D}
         onSwitchToPdf={handleOpenPdfReader}
       />

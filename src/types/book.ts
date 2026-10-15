@@ -57,5 +57,7 @@ export interface BookShowcaseCarouselProps {
   enableKeyboardNav?: boolean;
   onBookSelect?: (book: BookItem) => void;
   onQuickReadSample?: (book: BookItem) => void;
+  /** "Read 3D" request — selects this book in the ring when it is present. */
+  openBookRequest?: { book: BookItem; nonce: number } | null;
   className?: string;
 }

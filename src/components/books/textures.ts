@@ -1,8 +1,31 @@
 import * as THREE from 'three';
 import { BookItem } from '@/types/book';
+import { hashString } from '@/lib/uniqueCover';
 
 // Cache generated canvas textures in memory to prevent re-creating them on every frame
 const textureCache = new Map<string, THREE.CanvasTexture>();
+
+// Open-page textures are ~14MB of GPU memory each (1600x2240 RGBA), so the cache
+// evicts and disposes the oldest page textures beyond this cap. Small static
+// textures (spines, page edges, fallback covers) are pinned and never evicted.
+// 16 entries ≈ 8 spreads of history — enough for smooth back-navigation while
+// keeping worst-case page-texture memory around 300MB instead of ~900MB.
+const MAX_CACHED_PAGE_TEXTURES = 16;
+
+function setPageTexture(key: string, texture: THREE.CanvasTexture): THREE.CanvasTexture {
+  textureCache.set(key, texture);
+
+  const pageKeys = [...textureCache.keys()].filter((k) => k.startsWith('open-page-'));
+  if (pageKeys.length > MAX_CACHED_PAGE_TEXTURES) {
+    for (const oldKey of pageKeys.slice(0, pageKeys.length - MAX_CACHED_PAGE_TEXTURES)) {
+      const evicted = textureCache.get(oldKey);
+      evicted?.dispose();
+      textureCache.delete(oldKey);
+    }
+  }
+
+  return texture;
+}
 
 function createSSRFallbackTexture(): THREE.CanvasTexture {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -225,7 +248,7 @@ export function createBackCoverTexture(book: BookItem): THREE.CanvasTexture {
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`CATEGORY: ${book.genre.toUpperCase()}`, 60, 770);
-    ctx.fillText(`US $${book.price.toFixed(2)}`, 60, 792);
+    ctx.fillText('FULL TEXT EDITION', 60, 792);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -253,17 +276,35 @@ export function createFallbackCoverTexture(book: BookItem): THREE.CanvasTexture 
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
+    // Per-book variation: same-genre books share coverColor, so the frame of
+    // the gradient and the border ornament derive from the book's own hash —
+    // no two fallback covers look identical.
+    const h = hashString(book.id + book.title);
+    const deepTops = ['#0f172a', '#1c1210', '#101c14', '#1a1020', '#101a1c', '#201608'];
+    const deepBottoms = ['#020617', '#0a0605', '#040a06', '#0a0510', '#04080a', '#0c0903'];
     const grad = ctx.createLinearGradient(0, 0, 0, 900);
-    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(0, deepTops[h % deepTops.length]);
     grad.addColorStop(0.5, book.coverColor || '#1e293b');
-    grad.addColorStop(1, '#020617');
+    grad.addColorStop(1, deepBottoms[h % deepBottoms.length]);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 600, 900);
 
-    // Framing border
+    // Framing border — variant picks double rule vs corner ticks.
     ctx.strokeStyle = '#f59e0b';
     ctx.lineWidth = 2;
     ctx.strokeRect(36, 36, 528, 828);
+    if (h % 3 === 0) {
+      ctx.lineWidth = 1;
+      ctx.strokeRect(48, 48, 504, 804);
+    } else if (h % 3 === 1) {
+      ctx.beginPath();
+      ctx.moveTo(36, 140); ctx.lineTo(36, 36); ctx.lineTo(140, 36);
+      ctx.moveTo(460, 36); ctx.lineTo(564, 36); ctx.lineTo(564, 140);
+      ctx.moveTo(564, 760); ctx.lineTo(564, 864); ctx.lineTo(460, 864);
+      ctx.moveTo(140, 864); ctx.lineTo(36, 864); ctx.lineTo(36, 760);
+      ctx.lineWidth = 5;
+      ctx.stroke();
+    }
 
     // Title
     ctx.fillStyle = '#ffffff';
@@ -462,7 +503,6 @@ export function createOpenPageTexture(
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.anisotropy = 16;
-  textureCache.set(cacheKey, texture);
-  return texture;
+  return setPageTexture(cacheKey, texture);
 }
 

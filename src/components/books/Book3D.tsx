@@ -2,7 +2,7 @@
 
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import * as THREE from 'three';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, ThreeEvent } from '@react-three/fiber';
 import { BookItem, CarouselVariant } from '@/types/book';
 import {
   createPageEdgeTexture,
@@ -15,7 +15,8 @@ interface Book3DProps {
   book: BookItem;
   index: number;
   totalBooks: number;
-  scrollProgress: number;
+  /** Live carousel position, mutated in useFrame — keeps motion off the React render path. */
+  progressRef: React.RefObject<number>;
   variant: CarouselVariant;
   depthPerspective: number;
   tiltSensitivity: number;
@@ -29,7 +30,7 @@ export function Book3D({
   book,
   index,
   totalBooks,
-  scrollProgress,
+  progressRef,
   variant,
   depthPerspective,
   tiltSensitivity,
@@ -51,18 +52,23 @@ export function Book3D({
 
   useEffect(() => {
     let isMounted = true;
+    let loadedTex: THREE.Texture | null = null;
     const loader = new THREE.TextureLoader();
     loader.setCrossOrigin('anonymous');
 
     if (book.coverUrl) {
       loader.load(
         book.coverUrl,
-        (loadedTex) => {
-          if (!isMounted) return;
-          loadedTex.colorSpace = THREE.SRGBColorSpace;
-          loadedTex.generateMipmaps = true;
-          loadedTex.minFilter = THREE.LinearMipmapLinearFilter;
-          setCoverTexture(loadedTex);
+        (tex) => {
+          if (!isMounted) {
+            tex.dispose();
+            return;
+          }
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          loadedTex = tex;
+          setCoverTexture(tex);
         },
         undefined,
         () => {
@@ -72,11 +78,19 @@ export function Book3D({
         }
       );
     } else {
-      setCoverTexture(createFallbackCoverTexture(book));
+      const fallback = createFallbackCoverTexture(book);
+      // Defer the state write; dispose if the book unmounts before it lands.
+      setTimeout(() => {
+        if (isMounted) setCoverTexture(fallback);
+        else fallback.dispose();
+      }, 0);
     }
 
     return () => {
       isMounted = false;
+      // Loaded cover textures are per-instance (never in the shared cache),
+      // so dispose them when this book unmounts or switches books.
+      loadedTex?.dispose();
     };
   }, [book]);
 
@@ -158,8 +172,17 @@ export function Book3D({
     };
   }, [book, coverTexture, backCoverTexture, spineTexture, pageEdgeTexture]);
 
+  // Dispose materials when the set is recreated (shared textures stay cached)
+  useEffect(() => {
+    return () => {
+      Object.values(materials).forEach((group) => {
+        (Array.isArray(group) ? group : [group]).forEach((m) => m.dispose());
+      });
+    };
+  }, [materials]);
+
   // Handle pointer enter/leave
-  const handlePointerOver = (e: any) => {
+  const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation();
     setHovered(true);
     onHoverChange(true);
@@ -182,7 +205,7 @@ export function Book3D({
 
     const N = totalBooks > 0 ? totalBooks : 8;
     // Continuous modulo wrapping into [-N/2, N/2]
-    let offset = ((index - scrollProgress) % N + N) % N;
+    let offset = ((index - progressRef.current) % N + N) % N;
     if (offset > N / 2) {
       offset -= N;
     }
@@ -192,8 +215,8 @@ export function Book3D({
     let targetY = 0;
     let targetZ = 0;
     let targetRotY = 0;
-    let targetRotX = 0;
-    let targetRotZ = 0;
+    const targetRotX = 0;
+    const targetRotZ = 0;
 
     const smoothTime = Math.min(delta * 9, 0.28);
 

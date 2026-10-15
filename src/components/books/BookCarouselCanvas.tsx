@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useRef, useState, useEffect, useMemo } from 'react';
+import React, { useRef, useEffect, useMemo } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { BookItem, CarouselVariant } from '@/types/book';
 import { Book3D } from './Book3D';
 import { OpenBook3D } from './OpenBook3D';
+import { useOnScreen } from '@/lib/ui-hooks';
 
 interface BookCarouselCanvasProps {
   books: BookItem[];
@@ -22,7 +23,14 @@ interface BookCarouselCanvasProps {
   cameraFov?: number;
   enableKeyboardNav?: boolean;
   onSpreadChange?: (spreadIndex: number, totalSpreads: number) => void;
+  /** HUD spread navigation — nonce distinguishes repeated clicks on the same direction. */
+  spreadNav?: { dir: number; nonce: number } | null;
 }
+
+// Number of books mounted in the 3D scene at once, centered on the active one.
+// Books outside this window are not rendered, keeping the scene fast no matter
+// how many hundreds are loaded into the catalog below.
+const RENDER_WINDOW = 13;
 
 function CarouselScene({
   books,
@@ -33,10 +41,15 @@ function CarouselScene({
   onCloseReadingBook,
   soundEnabled = true,
   onSpreadChange,
+  spreadNav,
   variant = 'perspective-flow',
   depthPerspective = 1.2,
   tiltSensitivity = 0.4,
   autoRotate = false,
+  progressRef,
+  targetProgressRef,
+  velocityRef,
+  isDraggingRef,
 }: {
   books: BookItem[];
   activeIndex: number;
@@ -46,56 +59,104 @@ function CarouselScene({
   onCloseReadingBook?: () => void;
   soundEnabled?: boolean;
   onSpreadChange?: (spreadIndex: number, totalSpreads: number) => void;
+  spreadNav?: { dir: number; nonce: number } | null;
   variant: CarouselVariant;
   depthPerspective: number;
   tiltSensitivity: number;
   autoRotate: boolean;
+  /** Live spring position, mutated in useFrame — never triggers React renders. */
+  progressRef: React.RefObject<number>;
+  /** Spring destination, mutated by drag/rotate/keyboard. */
+  targetProgressRef: React.RefObject<number>;
+  /** Spring velocity, zeroed when a drag begins or the catalog is replaced. */
+  velocityRef: React.RefObject<number>;
+  /** Shared with the outer pointer handlers to pause auto-rotate mid-drag. */
+  isDraggingRef: React.RefObject<boolean>;
 }) {
-  const [scrollProgress, setScrollProgress] = useState(activeIndex);
-  const targetProgressRef = useRef(activeIndex);
-  const velocityRef = useRef(0);
-  const isDraggingRef = useRef(false);
+  const hoveredRef = useRef(false);
+  const wasDraggingRef = useRef(false);
   const carouselGroupRef = useRef<THREE.Group>(null);
-  const [isHovered, setIsHovered] = useState(false);
 
   // Remotion spring parameters: critically damped with physical inertia
   const springConfig = useMemo(() => ({ damping: 16, mass: 0.75, stiffness: 125 }), []);
+  const N = books.length;
+  const prevNRef = useRef(N);
 
-  // Sync targetProgressRef when activeIndex changes externally
+  // Sync targetProgressRef when activeIndex changes externally (dots, arrows,
+  // keyboard) — and when the ring size itself changes (Load More appends,
+  // search replaces), re-wrap progress+target onto the same visual book so the
+  // ring never teleports or spins through unrelated volumes.
   useEffect(() => {
-    if (!isDraggingRef.current) {
-      const N = books.length;
-      const currentMod = ((Math.round(targetProgressRef.current) % N) + N) % N;
-      if (currentMod !== activeIndex) {
-        // Find closest integer that wraps to activeIndex
-        const diff = (activeIndex - currentMod + N) % N;
-        const shortestDiff = diff > N / 2 ? diff - N : diff;
-        targetProgressRef.current = targetProgressRef.current + shortestDiff;
-      }
-    }
-  }, [activeIndex, books.length]);
+    if (isDraggingRef.current || N === 0) return;
 
-  // Frame animation loop with Remotion mathematical spring physics
+    if (prevNRef.current !== N && prevNRef.current > 0) {
+      const currentMod = ((Math.round(progressRef.current) % N) + N) % N;
+      let diff = ((activeIndex - currentMod + N) % N);
+      if (diff > N / 2) diff -= N;
+      progressRef.current += diff;
+      targetProgressRef.current += diff;
+      velocityRef.current = 0;
+      prevNRef.current = N;
+      return;
+    }
+    prevNRef.current = N;
+
+    const currentMod = ((Math.round(targetProgressRef.current) % N) + N) % N;
+    if (currentMod !== activeIndex) {
+      // Find closest integer that wraps to activeIndex
+      const diff = (activeIndex - currentMod + N) % N;
+      const shortestDiff = diff > N / 2 ? diff - N : diff;
+      targetProgressRef.current = targetProgressRef.current + shortestDiff;
+    }
+  }, [activeIndex, N, targetProgressRef, isDraggingRef, progressRef, velocityRef]);
+
+  // Only mount books near the active index; the ring is wide on screen but the
+  // far sides are barely visible, so a window keeps every catalog size fast.
+  const visibleIndices = useMemo(() => {
+    if (N <= RENDER_WINDOW) return new Set(Array.from({ length: N }, (_, i) => i));
+    const half = Math.floor(RENDER_WINDOW / 2);
+    const set = new Set<number>();
+    for (let d = -half; d <= half; d++) {
+      set.add(((activeIndex + d) % N + N) % N);
+    }
+    return set;
+  }, [activeIndex, N]);
+
+  // Frame animation loop: all spring math runs on refs, so React never
+  // re-renders the scene during motion — the single biggest smoothness win.
   useFrame((state, delta) => {
     // 1. Continuous Auto-Rotate drift when enabled and idle
-    if (autoRotate && !isDraggingRef.current && !readingBook && !isHovered) {
+    if (autoRotate && !isDraggingRef.current && !readingBook && !hoveredRef.current) {
       targetProgressRef.current += delta * 0.22;
     }
 
+    // 1b. Zero spring velocity on the frame a drag begins, so a stale kick
+    //     doesn't fight the finger on release.
+    if (isDraggingRef.current && !wasDraggingRef.current) {
+      velocityRef.current = 0;
+    }
+    wasDraggingRef.current = isDraggingRef.current;
+
     // 2. Remotion Spring Dynamics Simulation
-    const displacement = targetProgressRef.current - scrollProgress;
+    const displacement = targetProgressRef.current - progressRef.current;
     const springForce = displacement * springConfig.stiffness;
     const dampingForce = velocityRef.current * springConfig.damping;
     const acceleration = (springForce - dampingForce) / springConfig.mass;
     const dt = Math.min(delta, 0.035);
     velocityRef.current += acceleration * dt;
-    const nextProgress = scrollProgress + velocityRef.current * dt;
+    progressRef.current += velocityRef.current * dt;
 
-    if (Math.abs(displacement) > 0.0001 || Math.abs(velocityRef.current) > 0.0001) {
-      setScrollProgress(nextProgress);
+    // 3. Report the settled-to index — only when the spring is close to its
+    //    target. Reporting mid-travel would race the external-sync effect
+    //    above and cancel multi-book jumps.
+    if (N > 0 && Math.abs(displacement) < 0.5) {
+      const rounded = ((Math.round(progressRef.current) % N) + N) % N;
+      if (rounded !== activeIndex) {
+        onActiveIndexChange(rounded);
+      }
     }
 
-    // 3. Smooth fade/scale transition when opening/closing reading mode
+    // 4. Smooth fade/scale transition when opening/closing reading mode
     if (carouselGroupRef.current) {
       const targetScale = readingBook ? 0.001 : 1;
       const targetY = readingBook ? -3.0 : 0.05;
@@ -109,7 +170,7 @@ function CarouselScene({
       );
     }
 
-    // 4. Camera zoom adjustment between carousel and 3D reading mode
+    // 5. Camera zoom adjustment between carousel and 3D reading mode
     const targetCameraZ = readingBook ? 3.15 : 4.3;
     const targetCameraY = readingBook ? 0.04 : 0.15;
     state.camera.position.z = THREE.MathUtils.lerp(state.camera.position.z, targetCameraZ, delta * 5);
@@ -157,9 +218,8 @@ function CarouselScene({
       {/* MODE 1: Infinite Carousel Loop Orbital Ring */}
       <group ref={carouselGroupRef} position={[0, 0.05, 0]}>
         {books.map((book, idx) => {
-          const N = books.length;
-          const currentWrapped = ((Math.round(scrollProgress) % N) + N) % N;
-          const isActive = idx === currentWrapped;
+          if (!visibleIndices.has(idx)) return null;
+          const isActive = idx === activeIndex;
 
           return (
             <Book3D
@@ -167,7 +227,7 @@ function CarouselScene({
               book={book}
               index={idx}
               totalBooks={N}
-              scrollProgress={scrollProgress}
+              progressRef={progressRef}
               variant={variant}
               depthPerspective={depthPerspective}
               tiltSensitivity={tiltSensitivity}
@@ -178,13 +238,15 @@ function CarouselScene({
                   onBookSelect?.(book);
                 } else {
                   // Spin carousel smoothly to the clicked book in shortest direction
-                  const offset = ((idx - scrollProgress) % N + N) % N;
+                  const offset = ((idx - progressRef.current) % N + N) % N;
                   const shortest = offset > N / 2 ? offset - N : offset;
-                  targetProgressRef.current = scrollProgress + shortest;
+                  targetProgressRef.current = progressRef.current + shortest;
                   onActiveIndexChange(idx);
                 }
               }}
-              onHoverChange={setIsHovered}
+              onHoverChange={(hovered) => {
+                hoveredRef.current = hovered;
+              }}
             />
           );
         })}
@@ -197,6 +259,7 @@ function CarouselScene({
           onClose={onCloseReadingBook || (() => {})}
           soundEnabled={soundEnabled}
           onSpreadChange={onSpreadChange}
+          spreadNav={spreadNav}
         />
       )}
     </>
@@ -218,16 +281,39 @@ export function BookCarouselCanvas({
   autoRotate = false,
   cameraFov = 44,
   enableKeyboardNav = true,
+  spreadNav,
 }: BookCarouselCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const isPointerDownRef = useRef(false);
+  const isDraggingRef = useRef(false);
   const startXRef = useRef(0);
-  const startProgressRef = useRef(activeIndex);
-  const currentProgressRef = useRef(activeIndex);
+  const startProgressRef = useRef(0);
+  const wheelThrottleRef = useRef(0);
+  const progressRef = useRef(activeIndex);
+  const targetProgressRef = useRef(activeIndex);
+  const velocityRef = useRef(0);
+  // Stable identity of the *set* of books: the first id changes when a new
+  // search/filter replaces the catalog, but not when "Load More" appends.
+  const catalogKey = books.length > 0 ? books[0].id : 'empty';
+  const prevCatalogKeyRef = useRef(catalogKey);
 
-  // Keyboard navigation
+  // When the catalog is replaced, snap the spring to index 0 — otherwise the
+  // old progress residue would spin the ring through unrelated books.
   useEffect(() => {
-    if (!enableKeyboardNav || readingBook) return;
+    if (prevCatalogKeyRef.current !== catalogKey) {
+      prevCatalogKeyRef.current = catalogKey;
+      progressRef.current = 0;
+      targetProgressRef.current = 0;
+      velocityRef.current = 0;
+    }
+  }, [catalogKey]);
+
+  // Pause the WebGL loop entirely while scrolled out of view
+  const inView = useOnScreen(containerRef, '100px');
+
+  // Keyboard navigation — only while the carousel is actually on screen
+  useEffect(() => {
+    if (!enableKeyboardNav || readingBook || !inView) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) {
@@ -235,6 +321,7 @@ export function BookCarouselCanvas({
       }
 
       const N = books.length;
+      if (N === 0) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         onActiveIndexChange(((activeIndex - 1) % N + N) % N);
@@ -249,56 +336,69 @@ export function BookCarouselCanvas({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [enableKeyboardNav, activeIndex, books, onActiveIndexChange, onBookSelect, readingBook]);
+  }, [enableKeyboardNav, activeIndex, books, onActiveIndexChange, onBookSelect, readingBook, inView]);
 
-  // Continuous Pointer Dragging
+  // Pointer dragging: the ring follows the finger live (progress is mutated
+  // directly), then the spring snaps it to the nearest book on release.
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (readingBook) return; // Don't drag carousel while reading
+    if (readingBook) return;
     isPointerDownRef.current = true;
+    isDraggingRef.current = true;
     startXRef.current = e.clientX;
-    startProgressRef.current = activeIndex;
-    currentProgressRef.current = activeIndex;
+    startProgressRef.current = progressRef.current;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture is a progressive enhancement
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!isPointerDownRef.current || readingBook) return;
     const deltaX = e.clientX - startXRef.current;
-    // Continuous drag feel
-    const step = -deltaX * 0.0035;
-    currentProgressRef.current = startProgressRef.current + step;
+    progressRef.current = startProgressRef.current - deltaX * 0.004;
+    targetProgressRef.current = progressRef.current;
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     if (!isPointerDownRef.current || readingBook) return;
     isPointerDownRef.current = false;
+    isDraggingRef.current = false;
 
     const deltaX = e.clientX - startXRef.current;
-    const threshold = 35;
     const N = books.length;
+    if (N === 0) return;
 
-    if (Math.abs(deltaX) > threshold) {
-      const stepDirection = deltaX > 0 ? -1 : 1;
-      const nextIndex = ((activeIndex + stepDirection) % N + N) % N;
-      onActiveIndexChange(nextIndex);
+    const nearest = Math.round(progressRef.current);
+    if (Math.abs(deltaX) > 35) {
+      // Confident swipe: advance exactly one book past the nearest snap point
+      const dir = deltaX > 0 ? -1 : 1;
+      const next = nearest + dir;
+      targetProgressRef.current = next;
+      onActiveIndexChange(((next % N) + N) % N);
+    } else {
+      // Small nudge: spring back to the nearest book
+      targetProgressRef.current = nearest;
+      onActiveIndexChange(((nearest % N) + N) % N);
     }
   };
 
-  // Wheel scrubbing with continuous infinite loop
-  const wheelThrottleRef = useRef(0);
+  // Horizontal trackpad swipes scrub the carousel; vertical wheel is left
+  // alone so the page keeps scrolling normally over the canvas.
   const handleWheel = (e: React.WheelEvent) => {
     if (readingBook) return;
-    const now = Date.now();
-    if (now - wheelThrottleRef.current < 200) return;
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
 
-    if (Math.abs(e.deltaX) > 25 || Math.abs(e.deltaY) > 35) {
-      wheelThrottleRef.current = now;
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      const N = books.length;
-      if (delta > 0) {
-        onActiveIndexChange((activeIndex + 1) % N);
-      } else {
-        onActiveIndexChange(((activeIndex - 1) % N + N) % N);
-      }
+    const now = Date.now();
+    if (now - wheelThrottleRef.current < 180) return;
+    wheelThrottleRef.current = now;
+
+    const N = books.length;
+    if (N === 0) return;
+    if (e.deltaX > 0) {
+      onActiveIndexChange((activeIndex + 1) % N);
+    } else {
+      onActiveIndexChange(((activeIndex - 1) % N + N) % N);
     }
   };
 
@@ -314,7 +414,9 @@ export function BookCarouselCanvas({
     >
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={[1, 1.75]}
+        frameloop={inView ? 'always' : 'never'}
+        performance={{ min: 0.5 }}
         camera={{ position: [0, 0.15, 4.3], fov: cameraFov }}
         gl={{
           antialias: true,
@@ -332,10 +434,15 @@ export function BookCarouselCanvas({
           onCloseReadingBook={onCloseReadingBook}
           soundEnabled={soundEnabled}
           onSpreadChange={onSpreadChange}
+          spreadNav={spreadNav}
           variant={variant}
           depthPerspective={depthPerspective}
           tiltSensitivity={tiltSensitivity}
           autoRotate={autoRotate}
+          progressRef={progressRef}
+          targetProgressRef={targetProgressRef}
+          velocityRef={velocityRef}
+          isDraggingRef={isDraggingRef}
         />
       </Canvas>
     </div>

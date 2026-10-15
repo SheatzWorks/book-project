@@ -66,7 +66,7 @@ export function playPageFlipSound(enabled: boolean = true) {
 
     noise.start(now);
     noise.stop(now + duration);
-  } catch (err) {
+  } catch {
     // Ignore audio error if user hasn't interacted yet
   }
 }

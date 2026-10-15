@@ -27,8 +27,9 @@ export async function GET(request: NextRequest) {
       books: paginatedCurated.length > 0 ? paginatedCurated : REAL_CURATED_BOOKS,
       total: REAL_CURATED_BOOKS.length,
     });
-  } catch (err: any) {
+  } catch (err) {
     console.error('API /api/books error:', err);
-    return NextResponse.json({ books: REAL_CURATED_BOOKS, total: REAL_CURATED_BOOKS.length, error: err.message });
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    return NextResponse.json({ books: REAL_CURATED_BOOKS, total: REAL_CURATED_BOOKS.length, error: message });
   }
 }

@@ -1,16 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --background: #090807;
+  --background: #14110c;
   --foreground: #f4efe6;
-  --surface-warm: #110f0d;
-  --surface-elevated: #181512;
+  --surface-warm: #1b1611;
+  --surface-elevated: #251e17;
   --accent-gold: #e6af5d;
   --accent-gold-hover: #f3c274;
   --accent-gold-active: #cca14e;
   --accent-gold-glow: rgba(230, 175, 93, 0.28);
   --accent-amber: #d49b42;
   --accent-bronze: #8c5a2b;
+  --accent-oxide: #8a3a2b;
 }
 
 @theme inline {
@@ -21,6 +22,18 @@
   --font-serif: var(--font-fraunces);
   --font-editorial: var(--font-newsreader);
   --font-display: var(--font-fraunces);
+  /* Warm neutral ramp — every surface, border and muted text built on
+     `neutral` picks up library-cloth warmth instead of cold gray. */
+  --color-neutral-100: #f2ece1;
+  --color-neutral-200: #e0d8cb;
+  --color-neutral-300: #c6bdb0;
+  --color-neutral-400: #a49a8c;
+  --color-neutral-500: #857b6e;
+  --color-neutral-600: #6b6156;
+  --color-neutral-700: #3f352a;
+  --color-neutral-800: #2e261d;
+  --color-neutral-900: #201a14;
+  --color-neutral-950: #17120d;
 }
 
 html, body {
@@ -35,6 +48,20 @@ body {
   font-family: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   overflow-x: hidden;
   position: relative;
+}
+
+/* Ambient lamplight — gentle amber and oxblood pools layered over the whole
+   page so the dark theme reads as warm library depth, never flat black. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 98;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 640px at 12% -10%, rgba(230, 175, 93, 0.07), transparent 62%),
+    radial-gradient(950px 700px at 88% 110%, rgba(138, 58, 43, 0.11), transparent 58%),
+    radial-gradient(720px 520px at 55% 40%, rgba(140, 90, 43, 0.045), transparent 70%);
 }
 
 .font-display {
@@ -166,19 +193,176 @@ body::before {
     transform: translateX(0%);
   }
   100% {
-    transform: translateX(-100%);
+    transform: translateX(-50%);
   }
 }
 
 .animate-marquee {
   display: flex;
+  width: max-content;
   animation: marquee 45s linear infinite;
   will-change: transform;
+}
+
+/* ── Entrance / exit motion (real replacements for the dead tailwindcss-animate utilities) ── */
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes slideTopIn {
+  from { opacity: 0; transform: translateY(-14px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: translateY(18px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes modalOut {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(10px) scale(0.97); }
+}
+
+@keyframes panelIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes panelOut {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+
+@keyframes sidebarIn {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(16px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes heroRise {
+  from { opacity: 0; transform: translateY(20px); filter: blur(6px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+@keyframes pageIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.anim-fade-in { animation: fadeIn 0.2s ease-out both; }
+.anim-fade-out { animation: fadeOut 0.2s ease-in both; }
+.anim-toast-in { animation: slideTopIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.anim-modal-in { animation: modalIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.anim-modal-out { animation: modalOut 0.2s ease-in both; }
+.anim-panel-in { animation: panelIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.anim-panel-out { animation: panelOut 0.24s ease-in both; }
+.anim-sidebar-in { animation: sidebarIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.anim-hero-in { animation: heroRise 0.8s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.page-turn-in { animation: pageIn 0.3s ease-out both; }
+
+/* Shelf cards animate on mount only (new nodes on search/filter/load-more) without re-triggering existing ones */
+.shelf-book-card {
+  animation: cardIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--card-index, 0) * 40ms);
+  /* Off-screen cards skip layout/paint entirely until scrolled near, so
+     hundreds of catalog cards stay cheap to render and scroll. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 460px;
+}
+
+/* Scrollable pill rows (genre filters) without a visible scrollbar track */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Archival flourish wings: line-draw on mount (dash length > path length) */
+@keyframes strokeDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.flourish-wing path {
+  stroke-dasharray: 60;
+  stroke-dashoffset: 60;
+  animation: strokeDraw 1.4s cubic-bezier(0.65, 0, 0.35, 1) 0.2s both;
+}
+
+/* ── Browser surfaces: focus, selection, caret, scrollbars ── */
+
+:focus-visible {
+  outline: 2px solid rgba(230, 175, 93, 0.8);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgba(230, 175, 93, 0.9);
+  color: #1c1917;
+}
+
+html {
+  scrollbar-color: #33291f #100d09;
+  scrollbar-width: thin;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #100d09;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #33291f;
+  border-radius: 8px;
+  border: 2px solid #100d09;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4a3c2c;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee {
     animation: none;
+  }
+  .shelf-book-card,
+  .anim-fade-in,
+  .anim-fade-out,
+  .anim-toast-in,
+  .anim-modal-in,
+  .anim-modal-out,
+  .anim-panel-in,
+  .anim-panel-out,
+  .anim-sidebar-in,
+  .anim-hero-in,
+  .page-turn-in {
+    animation: none;
+  }
+  /* Line-draws resolve instantly to the finished static line (offset 0,
+     otherwise the dash pattern would leave the wings hidden). */
+  .flourish-wing path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  html {
+    scroll-behavior: auto;
   }
 }
 

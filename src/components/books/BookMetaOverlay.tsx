@@ -28,7 +28,6 @@ interface BookMetaOverlayProps {
   totalSpreads?: number;
   onNextSpread?: () => void;
   onPrevSpread?: () => void;
-  onBuy?: (book: BookItem) => void;
   isWishlisted?: boolean;
   onToggleWishlist?: (book: BookItem) => void;
 }
@@ -45,7 +44,7 @@ export function BookMetaOverlay({
   soundEnabled = true,
   onToggleSound,
   currentSpread = 0,
-  totalSpreads = 8,
+  totalSpreads = 1,
   onNextSpread,
   onPrevSpread,
 }: BookMetaOverlayProps) {
@@ -214,6 +213,7 @@ export function BookMetaOverlay({
                   : 'w-1.5 bg-neutral-700 hover:bg-neutral-500'
               }`}
               aria-label={`Jump to volume ${i + 1}`}
+              aria-current={i === activeIndex ? 'true' : undefined}
             />
           ))}
         </div>

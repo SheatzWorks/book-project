@@ -9,17 +9,18 @@ import {
   createPageEdgeTexture,
   createSpineTexture,
   createFallbackCoverTexture,
-  PageContent,
 } from './textures';
 import { playPageFlipSound } from './sound';
 
-import { generateReadableBookPages } from '@/lib/bookReaderContent';
+import { useGutenbergPages } from '@/lib/useGutenbergPages';
 
 interface OpenBook3DProps {
   book: BookItem;
   onClose: () => void;
   soundEnabled?: boolean;
   onSpreadChange?: (spreadIndex: number, totalSpreads: number) => void;
+  /** External spread navigation from the HUD (Next/Prev Spread buttons). */
+  spreadNav?: { dir: number; nonce: number } | null;
 }
 
 export function OpenBook3D({
@@ -27,6 +28,7 @@ export function OpenBook3D({
   onClose,
   soundEnabled = true,
   onSpreadChange,
+  spreadNav,
 }: OpenBook3DProps) {
   const groupRef = useRef<THREE.Group>(null);
   const frontCoverHingeRef = useRef<THREE.Group>(null);
@@ -39,7 +41,10 @@ export function OpenBook3D({
   const bookThickness = 0.14;
   const coverThickness = 0.024;
 
-  // Load cover texture safely
+  // Load cover texture safely. Only raw-loaded covers are disposed here —
+  // procedural fallbacks live in the shared texture cache and must outlive
+  // this component. (Also fixes a leak of in-flight/unmounted loads.)
+  const loadedCoverRef = useRef<THREE.Texture | null>(null);
   useEffect(() => {
     let isMounted = true;
     if (book.coverUrl) {
@@ -48,9 +53,14 @@ export function OpenBook3D({
       loader.load(
         book.coverUrl,
         (tex) => {
-          if (!isMounted) return;
+          if (!isMounted) {
+            tex.dispose();
+            return;
+          }
           tex.colorSpace = THREE.SRGBColorSpace;
           tex.generateMipmaps = true;
+          loadedCoverRef.current?.dispose();
+          loadedCoverRef.current = tex;
           setCoverTexture(tex);
         },
         undefined,
@@ -60,17 +70,22 @@ export function OpenBook3D({
         }
       );
     } else {
-      setCoverTexture(createFallbackCoverTexture(book));
+      const fallback = createFallbackCoverTexture(book);
+      // Defer the state write so the render stays sync-clean.
+      setTimeout(() => {
+        if (isMounted) setCoverTexture(fallback);
+      }, 0);
     }
     return () => {
       isMounted = false;
+      loadedCoverRef.current?.dispose();
+      loadedCoverRef.current = null;
     };
   }, [book]);
 
-  // Extract / synthesize real authentic reader pages
-  const bookPages: PageContent[] = useMemo(() => {
-    return generateReadableBookPages(book);
-  }, [book]);
+  // Real full text for Project Gutenberg volumes; generated archival
+  // pages otherwise (or while the full text is still loading).
+  const { pages: bookPages } = useGutenbergPages(book);
 
   // Current page spread (0 = pages 1 & 2, 2 = pages 3 & 4, etc.)
   const [currentSpreadIndex, setCurrentSpreadIndex] = useState(0);
@@ -130,6 +145,26 @@ export function OpenBook3D({
     [book, flipBackData]
   );
 
+  // Warm the neighbouring spreads while the browser is idle, so the next
+  // page turn finds its textures already rasterised — no stutter on flip.
+  useEffect(() => {
+    if (bookPages.length === 0) return;
+    const warm = () => {
+      const targets = [
+        currentSpreadIndex - 2,
+        currentSpreadIndex - 1,
+        currentSpreadIndex + 2,
+        currentSpreadIndex + 3,
+      ];
+      for (const i of targets) {
+        if (i < 0 || i >= bookPages.length) continue;
+        createOpenPageTexture(book, bookPages[i], i % 2 === 0);
+      }
+    };
+    const id = window.setTimeout(warm, 300);
+    return () => window.clearTimeout(id);
+  }, [book, bookPages, currentSpreadIndex]);
+
   // Base materials
   const pageEdgeTexture = useMemo(() => createPageEdgeTexture(), []);
   const spineTexture = useMemo(() => createSpineTexture(book), [book]);
@@ -165,6 +200,24 @@ export function OpenBook3D({
     };
   }, [book, coverTexture, spineTexture, pageEdgeTexture, leftPageTexture, rightPageTexture]);
 
+  // Material sets are rebuilt on every page turn (page-face maps change).
+  // Dispose the previous set each time or materials accumulate for the whole
+  // reading session. material.dispose() never disposes the mapped textures.
+  useEffect(() => {
+    const unique = [
+      ...new Set([
+        materials.edgeMat,
+        materials.spineMat,
+        ...materials.frontBoardMaterials,
+        ...materials.leftStackMaterials,
+        ...materials.rightStackMaterials,
+      ]),
+    ];
+    return () => {
+      for (const m of unique) m.dispose();
+    };
+  }, [materials]);
+
   // Turn page actions
   const handleNextPage = () => {
     if (isFlipping || currentSpreadIndex >= bookPages.length - 2) return;
@@ -181,6 +234,19 @@ export function OpenBook3D({
     flipProgressRef.current = 1;
     playPageFlipSound(soundEnabled);
   };
+
+  // External HUD navigation (Next/Prev Spread buttons in the meta overlay).
+  // Handlers are mirrored into a ref each render so the signal effect stays
+  // stable while always calling the freshest closure.
+  const navActionsRef = useRef({ next: () => {}, prev: () => {} });
+  useEffect(() => {
+    navActionsRef.current = { next: handleNextPage, prev: handlePrevPage };
+  });
+  useEffect(() => {
+    if (!spreadNav) return;
+    if (spreadNav.dir > 0) navActionsRef.current.next();
+    else navActionsRef.current.prev();
+  }, [spreadNav]);
 
   // Keyboard navigation for turning physical 3D book pages
   useEffect(() => {

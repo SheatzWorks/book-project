@@ -1,7 +1,14 @@
 'use client';
 
-import React from 'react';
+import React, { useRef } from 'react';
 import { BookItem } from '@/types/book';
+import { proceduralCover } from '@/lib/uniqueCover';
+import {
+  useModalTransition,
+  useScrollLock,
+  useEscapeKey,
+  useFocusTrap,
+} from '@/lib/ui-hooks';
 import { X, BookOpen, FileText, Trash2, Library, Sparkles } from 'lucide-react';
 
 interface PersonalBookshelfDrawerProps {
@@ -21,17 +28,31 @@ export function PersonalBookshelfDrawer({
   onRead3D,
   onReadPdf,
 }: PersonalBookshelfDrawerProps) {
-  if (!isOpen) return null;
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // Slide-in/out lifecycle with scroll lock, Escape, and focus containment.
+  const { mounted, visible } = useModalTransition(isOpen);
+  useScrollLock(mounted);
+  useEscapeKey(mounted, onClose);
+  useFocusTrap(panelRef, mounted);
+
+  if (!mounted) return null;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
+      aria-label="My personal bookshelf"
+      className={`fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm ${
+        visible ? 'anim-fade-in' : 'anim-fade-out'
+      }`}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md h-full bg-[#100f0d] border-l border-neutral-800 text-neutral-200 shadow-2xl flex flex-col"
+        ref={panelRef}
+        className={`w-full max-w-md h-full bg-[#1b1611] border-l border-neutral-800 text-neutral-200 shadow-2xl flex flex-col ${
+          visible ? 'anim-panel-in' : 'anim-panel-out'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -65,7 +86,7 @@ export function PersonalBookshelfDrawer({
               </div>
               <h4 className="font-serif text-lg text-neutral-300">Your Bookshelf is Empty</h4>
               <p className="text-xs text-neutral-500 max-w-xs mx-auto leading-relaxed">
-                Browse thousands of real volumes in the catalog and click &ldquo;Buy Volume&rdquo; to add them to your private reading room.
+                Browse the catalog and save volumes to your private reading room — every public-domain edition reads in full.
               </p>
             </div>
           ) : (
@@ -76,7 +97,18 @@ export function PersonalBookshelfDrawer({
               >
                 <img
                   src={book.coverUrl}
-                  alt={book.title}
+                  alt={`Cover of ${book.title}`}
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (img.dataset.coverFallback === '1') {
+                      img.style.display = 'none';
+                      return;
+                    }
+                    img.dataset.coverFallback = '1';
+                    img.src = proceduralCover(book.title, book.author, book.genre, book.id);
+                  }}
                   className="w-14 h-20 object-cover rounded-lg bg-neutral-950 border border-neutral-800 shrink-0 shadow-md"
                 />
 
@@ -114,6 +146,7 @@ export function PersonalBookshelfDrawer({
                       onClick={() => onRemoveFromShelf(book.id)}
                       className="p-1 rounded text-neutral-500 hover:text-red-400 transition-colors ml-auto cursor-pointer"
                       title="Remove from bookshelf"
+                      aria-label={`Remove ${book.title} from bookshelf`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

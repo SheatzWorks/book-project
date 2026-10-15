@@ -1,28 +1,23 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BookItem } from '@/types/book';
-import { generateReadableBookPages, getBookPdfUrl, getBookArchiveEmbedUrl } from '@/lib/bookReaderContent';
+import { getBookPdfUrl } from '@/lib/bookReaderContent';
 import { PageContent } from './textures';
+import { useModalTransition, useScrollLock, useFocusTrap } from '@/lib/ui-hooks';
+import { useGutenbergPages } from '@/lib/useGutenbergPages';
 import {
   X,
   ChevronLeft,
   ChevronRight,
   ZoomIn,
   ZoomOut,
-  Maximize2,
-  Minimize2,
   Download,
-  ExternalLink,
   BookOpen,
   FileText,
   Columns,
   Square,
-  Search,
   List,
-  Bookmark,
-  Share2,
-  Printer,
 } from 'lucide-react';
 
 interface PdfDocumentReaderProps {
@@ -42,25 +37,51 @@ export function PdfDocumentReader({
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [viewMode, setViewMode] = useState<'double' | 'single'>('double');
   const [showThumbnails, setShowThumbnails] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [readerTab, setReaderTab] = useState<'archive' | 'folio'>('archive');
+  const [searchQuery] = useState('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  // Generate complete sequence of readable pages from book
-  const pages: PageContent[] = useMemo(() => {
-    if (!book) return [];
-    return generateReadableBookPages(book);
-  }, [book]);
+  // Mount/exit lifecycle: scroll lock + focus containment (Escape already
+  // handled by the reader's own shortcut map below).
+  const { mounted, visible } = useModalTransition(isOpen);
+  useScrollLock(mounted);
+  useFocusTrap(dialogRef, mounted);
+
+  // Real full text for Project Gutenberg volumes; generated archival
+  // pages otherwise (or while the full text is still loading).
+  const { pages } = useGutenbergPages(book);
 
   const totalPages = pages.length;
   const pdfUrl = book ? getBookPdfUrl(book) : '#';
-  const archiveEmbedUrl = book ? getBookArchiveEmbedUrl(book) : '';
 
-  // Reset page when book changes
+  // Reset page when book changes (deferred so the effect body never sets
+  // state synchronously)
   useEffect(() => {
-    setCurrentPage(1);
+    const t = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(t);
   }, [book?.id]);
+
+  const handleNext = () => {
+    const step = viewMode === 'double' ? 2 : 1;
+    setCurrentPage((p) => Math.min(totalPages, p + step));
+  };
+
+  const handlePrev = () => {
+    const step = viewMode === 'double' ? 2 : 1;
+    setCurrentPage((p) => Math.max(1, p - step));
+  };
+
+  const handleZoomIn = () => {
+    setZoomLevel((z) => Math.min(150, z + 15));
+  };
+
+  const handleZoomOut = () => {
+    setZoomLevel((z) => Math.max(70, z - 15));
+  };
+
+  const handleResetZoom = () => {
+    setZoomLevel(100);
+  };
 
   // Handle keyboard shortcuts
   useEffect(() => {
@@ -88,29 +109,7 @@ export function PdfDocumentReader({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, currentPage, totalPages, viewMode]);
 
-  const handleNext = () => {
-    const step = viewMode === 'double' ? 2 : 1;
-    setCurrentPage((p) => Math.min(totalPages, p + step));
-  };
-
-  const handlePrev = () => {
-    const step = viewMode === 'double' ? 2 : 1;
-    setCurrentPage((p) => Math.max(1, p - step));
-  };
-
-  const handleZoomIn = () => {
-    setZoomLevel((z) => Math.min(150, z + 15));
-  };
-
-  const handleZoomOut = () => {
-    setZoomLevel((z) => Math.max(70, z - 15));
-  };
-
-  const handleResetZoom = () => {
-    setZoomLevel(100);
-  };
-
-  if (!isOpen || !book) return null;
+  if (!mounted || !book) return null;
 
   // Pages to display in current view
   const currentLeftPageNumber = viewMode === 'double'
@@ -123,13 +122,16 @@ export function PdfDocumentReader({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={`PDF Document: ${book.title}`}
-      className="fixed inset-0 z-50 flex flex-col bg-[#1c1d1f] text-neutral-100 select-none animate-in fade-in duration-200"
+      className={`fixed inset-0 z-50 flex flex-col bg-[#211c17] text-neutral-100 select-none ${
+        visible ? 'anim-fade-in' : 'anim-fade-out'
+      }`}
     >
       {/* 1. PDF DOCUMENT TOP TOOLBAR (Acrobat / Editorial Reader Standard) */}
-      <header className="h-14 bg-[#141517] border-b border-[#2d2e33] px-4 flex items-center justify-between gap-3 shrink-0 shadow-md">
+      <header className="h-14 bg-[#1b1613] border-b border-[#2d2e33] px-4 flex items-center justify-between gap-3 shrink-0 shadow-md">
         {/* Left: Book Meta & Document Type */}
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
@@ -266,7 +268,7 @@ export function PdfDocumentReader({
       <div className="flex-1 flex overflow-hidden relative">
         {/* Left Thumbnails / Outline Drawer */}
         {showThumbnails && (
-          <aside className="w-64 bg-[#141517] border-r border-[#2d2e33] flex flex-col shrink-0 z-20 animate-in slide-in-from-left-4 duration-200">
+          <aside className="w-64 bg-[#1b1613] border-r border-[#2d2e33] flex flex-col shrink-0 z-20 anim-sidebar-in">
             <div className="p-3 border-b border-[#2d2e33] flex items-center justify-between text-xs font-mono text-neutral-400">
               <span>DOCUMENT PAGES ({totalPages})</span>
               <button
@@ -312,7 +314,7 @@ export function PdfDocumentReader({
         {/* Viewport Scroll Canvas */}
         <main
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto overflow-x-auto flex items-center justify-center p-4 sm:p-8 bg-[#232428] relative"
+          className="flex-1 overflow-y-auto overflow-x-auto flex items-center justify-center p-4 sm:p-8 bg-[#2a241d] relative"
         >
           {/* Zoom Wrapper */}
           <div
@@ -349,7 +351,7 @@ export function PdfDocumentReader({
       </div>
 
       {/* 3. PDF FOOTER PAGINATION BAR */}
-      <footer className="h-12 bg-[#141517] border-t border-[#2d2e33] px-4 flex items-center justify-between gap-3 text-xs text-neutral-400 shrink-0">
+      <footer className="h-12 bg-[#1b1613] border-t border-[#2d2e33] px-4 flex items-center justify-between gap-3 text-xs text-neutral-400 shrink-0">
         {/* Left: Quick Switcher to 3D */}
         <div className="flex items-center gap-2">
           {onSwitchTo3D && (
@@ -424,7 +426,6 @@ function PdfPageSheet({
   page,
   book,
   isLeftPage,
-  searchQuery,
 }: {
   page: PageContent;
   book: BookItem;

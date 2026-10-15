@@ -1,25 +1,28 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BookItem } from '@/types/book';
-import anime from '@/lib/anime';
+import {
+  useModalTransition,
+  useScrollLock,
+  useFocusTrap,
+} from '@/lib/ui-hooks';
 import {
   X,
   ChevronLeft,
   ChevronRight,
   BookOpen,
   Bookmark,
-  Check,
-  Zap,
   FileText,
 } from 'lucide-react';
-import { generateReadableBookPages } from '@/lib/bookReaderContent';
+import { useGutenbergPages } from '@/lib/useGutenbergPages';
 
 interface InstantSampleReaderProps {
   book: BookItem | null;
   isOpen: boolean;
   onClose: () => void;
-  onBuy?: (book: BookItem) => void;
+  /** Save this volume to the reader's personal shelf. */
+  onAddToShelf?: (book: BookItem) => void;
   onSwitchTo3D?: (book: BookItem) => void;
   onSwitchToPdf?: (book: BookItem) => void;
 }
@@ -31,7 +34,7 @@ export function InstantSampleReader({
   book,
   isOpen,
   onClose,
-  onBuy,
+  onAddToShelf,
   onSwitchTo3D,
   onSwitchToPdf,
 }: InstantSampleReaderProps) {
@@ -41,12 +44,17 @@ export function InstantSampleReader({
   const [fontSize, setFontSize] = useState<number>(18);
   const [fontFamily, setFontFamily] = useState<FontFamily>('serif');
   const [isBookmarked, setIsBookmarked] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
 
-  // Derive real book pages
-  const generatedPages = React.useMemo(() => {
-    if (!book) return [];
-    return generateReadableBookPages(book);
-  }, [book]);
+  // Mount/exit lifecycle: stays mounted through the exit animation, locks
+  // background scroll, and keeps Tab focus inside the reader.
+  const { mounted, visible } = useModalTransition(isOpen);
+  useScrollLock(mounted);
+  useFocusTrap(modalRef, mounted);
+
+  // Real full text for Project Gutenberg volumes; generated archival
+  // pages otherwise (or while the full text is still loading).
+  const { pages: generatedPages } = useGutenbergPages(book);
 
   const pages: string[] = React.useMemo(() => {
     if (!book) return [];
@@ -74,33 +82,6 @@ export function InstantSampleReader({
     setCurrentPage((p) => Math.min(totalPages - 1, p + 1));
   }, [totalPages]);
 
-  // Anime.js modal entrance animation
-  useEffect(() => {
-    if (isOpen && typeof window !== 'undefined') {
-      anime({
-        targets: '.reader-modal-inner',
-        scale: [0.93, 1],
-        opacity: [0, 1],
-        translateY: [24, 0],
-        duration: 500,
-        easing: 'easeOutExpo',
-      });
-    }
-  }, [isOpen]);
-
-  // Anime.js page flip text transition
-  useEffect(() => {
-    if (isOpen && typeof window !== 'undefined') {
-      anime({
-        targets: '.reader-page-text',
-        opacity: [0.25, 1],
-        translateY: [10, 0],
-        duration: 350,
-        easing: 'easeOutQuad',
-      });
-    }
-  }, [currentPage, isOpen]);
-
   // Handle escape and arrow keys
   useEffect(() => {
     if (!isOpen) return;
@@ -113,7 +94,7 @@ export function InstantSampleReader({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, handleNextPage, handlePrevPage]);
 
-  if (!isOpen || !book) return null;
+  if (!mounted || !book) return null;
 
   const chapterTitle = (() => {
     if (book.sampleExcerpt?.chapters && book.sampleExcerpt.chapters[currentPage]) {
@@ -142,16 +123,16 @@ export function InstantSampleReader({
       accent: 'bg-[#d49b42] text-neutral-950',
     },
     dark: {
-      bg: 'bg-[#161412]',
+      bg: 'bg-[#1c1713]',
       text: 'text-[#e6dfd5]',
-      header: 'bg-[#1e1a17]/95 border-neutral-800 text-neutral-200',
+      header: 'bg-[#241f19]/95 border-neutral-800 text-neutral-200',
       border: 'border-neutral-800',
       accent: 'bg-amber-400 text-neutral-950',
     },
     oled: {
       bg: 'bg-[#000000]',
       text: 'text-[#d4cebe]',
-      header: 'bg-[#0a0a0a]/95 border-neutral-800 text-neutral-300',
+      header: 'bg-[#120f0b]/95 border-neutral-800 text-neutral-300',
       border: 'border-neutral-800',
       accent: 'bg-amber-400 text-neutral-950',
     },
@@ -164,15 +145,26 @@ export function InstantSampleReader({
   };
 
   const currentTheme = themeStyles[theme];
+  const pageText = pages[currentPage] ?? pages[pages.length - 1] ?? '';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Sample reader: ${book.title}`}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md ${
+        visible ? 'anim-fade-in' : 'anim-fade-out'
+      }`}
+    >
       {/* Light dismiss click backdrop */}
       <div className="absolute inset-0" onClick={onClose} />
 
       {/* Double-Bezel Reader Modal Shell */}
       <div
-        className="reader-modal-inner relative z-10 w-full max-w-3xl h-[92vh] max-h-[840px] p-1.5 sm:p-2 rounded-[2rem] bg-gradient-to-b from-white/15 to-white/5 ring-1 ring-white/20 shadow-2xl flex flex-col"
+        ref={modalRef}
+        className={`reader-modal-inner relative z-10 w-full max-w-3xl h-[92vh] max-h-[840px] p-1.5 sm:p-2 rounded-[2rem] bg-gradient-to-b from-white/15 to-white/5 ring-1 ring-white/20 shadow-2xl flex flex-col ${
+          visible ? 'anim-modal-in' : 'anim-modal-out'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -324,12 +316,13 @@ export function InstantSampleReader({
               </h3>
             </div>
 
-            {/* Page Paragraphs with Anime.js Target Class */}
+            {/* Page Paragraphs — keyed by page so the CSS fade runs on each turn */}
             <div
-              className={`reader-page-text ${fontClasses[fontFamily]} ${currentTheme.text} transition-all duration-150 space-y-4 text-justify`}
+              key={currentPage}
+              className={`reader-page-text page-turn-in ${fontClasses[fontFamily]} ${currentTheme.text} space-y-4 text-justify`}
               style={{ fontSize: `${fontSize}px` }}
             >
-              {pages[currentPage].split('\n\n').map((para: string, i: number) => (
+              {pageText.split('\n\n').map((para: string, i: number) => (
                 <p
                   key={i}
                   className={
@@ -347,7 +340,9 @@ export function InstantSampleReader({
             {currentPage === totalPages - 1 && (
               <div className="mt-12 p-6 rounded-2xl border border-neutral-700/40 bg-black/5 dark:bg-white/5 text-center space-y-3">
                 <h4 className="font-serif font-semibold text-lg">
-                  Finished the archival excerpt of {book.title}
+                  {book.gutenbergId
+                    ? `Finished the full text of ${book.title}`
+                    : `Finished the archival excerpt of ${book.title}`}
                 </h4>
                 <p className="text-xs opacity-75 max-w-md mx-auto leading-relaxed">
                   Preserved in the public record and cataloged by the Open Library repository. You can add this volume to your personal reading archive or inspect its physical binding in 3D.
@@ -355,7 +350,7 @@ export function InstantSampleReader({
                 <div className="flex items-center justify-center gap-3 pt-1">
                   <button
                     onClick={() => {
-                      onBuy?.(book);
+                      onAddToShelf?.(book);
                       onClose();
                     }}
                     className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs transition-all cursor-pointer shadow-md active:scale-95"

@@ -1,5 +1,6 @@
 import { BookItem, BookChapter } from '@/types/book';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
+import { proceduralCover } from '@/lib/uniqueCover';
 
 export interface OpenLibraryDoc {
   key: string;
@@ -61,10 +62,23 @@ const GENRE_COLORS: Record<string, { cover: string; spine: string }> = {
 };
 
 /**
+ * Loose doc shape accepted by the mapper — covers both search docs
+ * (OpenLibraryDoc) and subject works (OpenLibraryWork) plus the extra
+ * fields the subject endpoint returns.
+ */
+export type OpenLibraryMappedDoc = Partial<
+  OpenLibraryDoc &
+    OpenLibraryWork & {
+      publish_year?: number[];
+      description?: string | { value?: string };
+    }
+>;
+
+/**
  * Transforms an Open Library doc or work into our 3D-compatible BookItem
  */
 export function mapOpenLibraryToBookItem(
-  doc: any,
+  doc: OpenLibraryMappedDoc,
   fallbackGenre: string = 'Literary Fiction'
 ): BookItem | null {
   if (!doc || !doc.title) return null;
@@ -76,10 +90,12 @@ export function mapOpenLibraryToBookItem(
     'Unknown Author';
 
   const coverId = doc.cover_id || doc.cover_i;
+  // ?default=false → a missing cover id answers 404 instead of Open Library's
+  // shared placeholder GIF, so the card falls through to its own unique cover.
   const coverUrl = coverId
-    ? `https://covers.openlibrary.org/b/id/${coverId}-L.jpg`
+    ? `https://covers.openlibrary.org/b/id/${coverId}-L.jpg?default=false`
     : doc.cover_edition_key
-    ? `https://covers.openlibrary.org/b/olid/${doc.cover_edition_key}-L.jpg`
+    ? `https://covers.openlibrary.org/b/olid/${doc.cover_edition_key}-L.jpg?default=false`
     : '';
 
   const id = (doc.key || `ol-${Math.random().toString(36).substring(2, 9)}`).replace('/works/', 'ol-');
@@ -139,7 +155,7 @@ export function mapOpenLibraryToBookItem(
     id,
     title: doc.title,
     author,
-    coverUrl: coverUrl || `https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?q=80&w=800&auto=format&fit=crop`,
+    coverUrl: coverUrl || proceduralCover(doc.title, author, genre, id),
     rating: parseFloat((4.5 + (Math.abs(hashString(doc.title)) % 50) / 100).toFixed(1)),
     reviewsCount: 15000 + (Math.abs(hashString(author)) % 95000),
     price,
@@ -147,9 +163,9 @@ export function mapOpenLibraryToBookItem(
     spineWidth: 0.16 + (Math.abs(hashString(doc.title)) % 10) * 0.008,
     genre,
     description:
-      doc.description?.value ||
+      (typeof doc.description === 'object' ? doc.description?.value : undefined) ||
       (typeof doc.description === 'string' ? doc.description : null) ||
-      `${doc.title} is an enduring masterwork by ${author}, originally published in ${year}. Preserved in the Open Library global archive and available for study, digital reading, and collector purchase.`,
+      `${doc.title} is an enduring masterwork by ${author}, originally published in ${year}. Preserved in the Open Library global archive and available for study and digital reading.`,
     pages,
     pagesCount: pages,
     publishedYear: year,

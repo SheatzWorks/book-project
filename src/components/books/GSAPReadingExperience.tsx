@@ -5,8 +5,8 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
 import { BookItem } from '@/types/book';
+import { proceduralCover } from '@/lib/uniqueCover';
 import { BookOpen, Clock, Quote } from 'lucide-react';
-import { formatCount } from '@/utils/format';
 
 if (typeof window !== 'undefined') {
   gsap.registerPlugin(ScrollTrigger);
@@ -21,60 +21,80 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
   const containerRef = useRef<HTMLDivElement>(null);
   const textRevealRef = useRef<HTMLParagraphElement>(null);
   const horizontalTrackRef = useRef<HTMLDivElement>(null);
+  const trackWrapperRef = useRef<HTMLDivElement>(null);
   const pinnedSectionRef = useRef<HTMLDivElement>(null);
 
   useGSAP(
     () => {
-      // 1. Scrubbing Kinetic Reveal: Words illuminate with Remotion perceptual scale & blur
-      if (textRevealRef.current) {
-        const words = textRevealRef.current.querySelectorAll('.scrub-word');
-        if (words.length > 0) {
-          gsap.fromTo(
-            words,
-            {
-              opacity: 0.14,
-              y: 8,
-              scale: 0.94,
-              filter: 'blur(2px)',
-            },
-            {
-              opacity: 1,
-              y: 0,
-              scale: 1,
-              filter: 'blur(0px)',
-              stagger: 0.07,
-              ease: 'power3.out',
-              scrollTrigger: {
-                trigger: textRevealRef.current,
-                start: 'top 80%',
-                end: 'bottom 45%',
-                scrub: 1.2,
+      const mm = gsap.matchMedia();
+
+      // Motion is opt-in: everything below only runs when the visitor has not
+      // asked the OS for reduced motion.
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        // 1. Scrubbing Kinetic Reveal: Words illuminate with perceptual scale & blur
+        if (textRevealRef.current) {
+          const words = textRevealRef.current.querySelectorAll('.scrub-word');
+          if (words.length > 0) {
+            gsap.fromTo(
+              words,
+              {
+                opacity: 0.14,
+                y: 8,
+                scale: 0.94,
+                filter: 'blur(2px)',
               },
-            }
-          );
+              {
+                opacity: 1,
+                y: 0,
+                scale: 1,
+                filter: 'blur(0px)',
+                stagger: 0.07,
+                ease: 'power3.out',
+                scrollTrigger: {
+                  trigger: textRevealRef.current,
+                  start: 'top 80%',
+                  end: 'bottom 45%',
+                  scrub: 1.2,
+                },
+              }
+            );
+          }
         }
-      }
 
-      // 2. Horizontal Scroll Pinning: Pins section title while track pans horizontally
-      if (pinnedSectionRef.current && horizontalTrackRef.current) {
-        const track = horizontalTrackRef.current;
-        const totalDistance = track.scrollWidth - track.clientWidth;
+        // 2. Horizontal Scroll Pinning: Pins section title while track pans horizontally
+        if (pinnedSectionRef.current && horizontalTrackRef.current) {
+          const track = horizontalTrackRef.current;
+          const totalDistance = track.scrollWidth - track.clientWidth;
 
-        if (totalDistance > 0) {
-          gsap.to(track, {
-            x: -totalDistance,
-            ease: 'none',
-            scrollTrigger: {
-              trigger: pinnedSectionRef.current,
-              start: 'top 12%',
-              end: () => `+=${totalDistance * 1.3}`,
-              pin: true,
-              scrub: 1,
-              invalidateOnRefresh: true,
-            },
-          });
+          if (totalDistance > 0) {
+            gsap.to(track, {
+              x: -totalDistance,
+              ease: 'none',
+              scrollTrigger: {
+                trigger: pinnedSectionRef.current,
+                start: 'top 12%',
+                end: () => `+=${totalDistance * 1.3}`,
+                pin: true,
+                scrub: 1,
+                invalidateOnRefresh: true,
+              },
+            });
+          }
         }
-      }
+      });
+
+      // Reduced motion: no pin, no scrub — the shelf becomes a plain
+      // natively-scrollable row so its content stays reachable.
+      mm.add('(prefers-reduced-motion: reduce)', () => {
+        const wrapper = trackWrapperRef.current;
+        if (!wrapper) return;
+        wrapper.style.overflowX = 'auto';
+        return () => {
+          wrapper.style.overflowX = '';
+        };
+      });
+
+      return () => mm.revert();
     },
     { scope: containerRef }
   );
@@ -113,7 +133,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
       {/* 2. Pinned Horizontal Shelf (Collector Editions with Human Staff Reviews) */}
       <section
         ref={pinnedSectionRef}
-        className="relative w-full overflow-hidden border-y border-neutral-800/80 bg-[#0e0c0b] py-20"
+        className="relative w-full overflow-hidden border-y border-neutral-800/80 bg-[#17130e] py-20"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
@@ -133,10 +153,11 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
           </p>
         </div>
 
-        {/* Sliding Horizontal Cards Track */}
-        <div className="w-full overflow-hidden pl-4 sm:pl-6">
+        {/* Sliding Horizontal Cards Track — capped so the pinned scroll
+            distance stays proportional no matter how large the catalog grows */}
+        <div ref={trackWrapperRef} className="w-full overflow-hidden pl-4 sm:pl-6">
           <div ref={horizontalTrackRef} className="flex gap-6 w-max pb-6">
-            {books.map((book) => (
+            {books.slice(0, 12).map((book) => (
               <div
                 key={book.id}
                 className="w-[320px] sm:w-[380px] shrink-0 p-6 rounded-2xl editorial-glass hover:border-amber-400/40 transition-all duration-300 shadow-2xl flex flex-col justify-between group"
@@ -146,8 +167,18 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
                   <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden mb-5 bg-neutral-950 shadow-inner border border-neutral-800/80">
                     <img
                       src={book.coverUrl}
-                      alt={book.title}
+                      alt={`Cover of ${book.title} by ${book.author}`}
+                      loading="lazy"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.coverFallback === '1') {
+                          img.style.display = 'none';
+                          return;
+                        }
+                        img.dataset.coverFallback = '1';
+                        img.src = proceduralCover(book.title, book.author, book.genre, book.id);
+                      }}
                     />
                     <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/60 via-white/10 to-transparent pointer-events-none" />
                     <div className="absolute inset-0 bg-gradient-to-t from-neutral-950/90 via-transparent to-transparent" />
@@ -156,7 +187,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
                         {book.bestsellerRank || book.genre}
                       </span>
                       <span className="text-xs font-serif font-bold text-[#f4efe6] bg-neutral-950/85 px-2.5 py-0.5 rounded backdrop-blur-md border border-neutral-700/60 tabular-nums">
-                        ${book.price.toFixed(2)}
+                        {book.pages ? `${book.pages} pp` : book.gutenbergId ? 'Full Text' : 'Archive'}
                       </span>
                     </div>
                   </div>
@@ -199,43 +230,33 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
         </div>
       </section>
 
-      {/* 3. Infinite Marquee (Authentic Literary Acclaim) */}
-      <section className="py-12 border-b border-neutral-800/80 bg-[#090807] overflow-hidden select-none">
+      {/* 3. Infinite Marquee (Authentic Literary Acclaim) — one animated
+          container, two identical copies so the -50% keyframe loops cleanly */}
+      <section className="py-12 border-b border-neutral-800/80 bg-[#14110c] overflow-hidden select-none">
         <div className="relative flex overflow-x-hidden">
-          <div className="flex shrink-0 animate-marquee gap-10 sm:gap-16 items-center text-neutral-400 text-xs font-mono tracking-widest uppercase">
-            <span>The New York Times Book Review</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>NPR Books Annual Selection</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>The Washington Post Bestseller</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Hugo &amp; Nebula Award Winner</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Wall Street Journal Critic&apos;s Pick</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Audible Narrator of the Year</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Goodreads Choice Award</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-          </div>
-          <div
-            className="flex shrink-0 animate-marquee gap-10 sm:gap-16 items-center text-neutral-400 text-xs font-mono tracking-widest uppercase ml-10 sm:ml-16"
-            aria-hidden="true"
-          >
-            <span>The New York Times Book Review</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>NPR Books Annual Selection</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>The Washington Post Bestseller</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Hugo &amp; Nebula Award Winner</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Wall Street Journal Critic&apos;s Pick</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Audible Narrator of the Year</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
-            <span>Goodreads Choice Award</span>
-            <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+          <div className="flex w-max animate-marquee text-neutral-400 text-xs font-mono tracking-widest uppercase">
+            {[0, 1].map((copy) => (
+              <div
+                key={copy}
+                aria-hidden={copy === 1}
+                className="flex gap-10 sm:gap-16 items-center pr-10 sm:pr-16 shrink-0"
+              >
+                <span>The New York Times Book Review</span>
+                <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+                <span>NPR Books Annual Selection</span>
+                <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+                <span>The Washington Post Bestseller</span>
+                <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+                <span>Hugo &amp; Nebula Award Winner</span>
+                <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+                <span>Wall Street Journal Critic&apos;s Pick</span>
+                <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+                <span>Audible Narrator of the Year</span>
+                <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+                <span>Goodreads Choice Award</span>
+                <span className="w-1 h-1 rounded-full bg-amber-400/60" />
+              </div>
+            ))}
           </div>
         </div>
       </section>

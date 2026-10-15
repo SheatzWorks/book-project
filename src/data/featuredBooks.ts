@@ -179,6 +179,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 5. Meditations
   {
     id: "ol-meditations",
+    gutenbergId: 2680,
     title: "Meditations",
     author: "Marcus Aurelius",
     coverUrl: "https://covers.openlibrary.org/b/id/8314118-L.jpg",
@@ -223,6 +224,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 6. Pride and Prejudice
   {
     id: "ol-pride-prejudice",
+    gutenbergId: 1342,
     title: "Pride and Prejudice",
     author: "Jane Austen",
     coverUrl: "https://covers.openlibrary.org/b/id/12836239-L.jpg",
@@ -267,6 +269,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 7. The Great Gatsby
   {
     id: "ol-great-gatsby",
+    gutenbergId: 64317,
     title: "The Great Gatsby",
     author: "F. Scott Fitzgerald",
     coverUrl: "https://covers.openlibrary.org/b/id/8432047-L.jpg",
@@ -311,6 +314,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 8. Crime and Punishment
   {
     id: "ol-crime-punishment",
+    gutenbergId: 2554,
     title: "Crime and Punishment",
     author: "Fyodor Dostoevsky",
     coverUrl: "https://covers.openlibrary.org/b/id/12586714-L.jpg",
@@ -354,6 +358,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 9. Frankenstein
   {
     id: "ol-frankenstein",
+    gutenbergId: 84,
     title: "Frankenstein",
     author: "Mary Shelley",
     coverUrl: "https://covers.openlibrary.org/b/id/8235114-L.jpg",
@@ -440,9 +445,10 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 11. The Republic
   {
     id: "ol-republic",
+    gutenbergId: 1497,
     title: "The Republic",
     author: "Plato",
-    coverUrl: "https://covers.openlibrary.org/b/id/8314119-L.jpg",
+    coverUrl: "https://covers.openlibrary.org/b/id/12828820-L.jpg",
     rating: 4.8,
     reviewsCount: 180000,
     price: 14.0,
@@ -482,6 +488,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 12. Beyond Good and Evil
   {
     id: "ol-beyond-good-evil",
+    gutenbergId: 4363,
     title: "Beyond Good and Evil",
     author: "Friedrich Nietzsche",
     coverUrl: "https://covers.openlibrary.org/b/id/8240561-L.jpg",
@@ -524,6 +531,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 13. The Picture of Dorian Gray
   {
     id: "ol-dorian-gray",
+    gutenbergId: 174,
     title: "The Picture of Dorian Gray",
     author: "Oscar Wilde",
     coverUrl: "https://covers.openlibrary.org/b/id/10543201-L.jpg",
@@ -567,6 +575,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 14. Dracula
   {
     id: "ol-dracula",
+    gutenbergId: 345,
     title: "Dracula",
     author: "Bram Stoker",
     coverUrl: "https://covers.openlibrary.org/b/id/8235118-L.jpg",
@@ -609,6 +618,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 15. The Hound of the Baskervilles
   {
     id: "ol-hound-baskervilles",
+    gutenbergId: 2852,
     title: "The Hound of the Baskervilles",
     author: "Arthur Conan Doyle",
     coverUrl: "https://covers.openlibrary.org/b/id/8236110-L.jpg",
@@ -653,6 +663,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 16. The Metamorphosis
   {
     id: "ol-metamorphosis",
+    gutenbergId: 26298,
     title: "The Metamorphosis",
     author: "Franz Kafka",
     coverUrl: "https://covers.openlibrary.org/b/id/8744112-L.jpg",
@@ -694,6 +705,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 17. The Art of War
   {
     id: "ol-art-of-war",
+    gutenbergId: 132,
     title: "The Art of War",
     author: "Sun Tzu",
     coverUrl: "https://covers.openlibrary.org/b/id/8231998-L.jpg",
@@ -779,6 +791,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 19. Moby-Dick
   {
     id: "ol-moby-dick",
+    gutenbergId: 15,
     title: "Moby-Dick",
     author: "Herman Melville",
     coverUrl: "https://covers.openlibrary.org/b/id/8235122-L.jpg",
@@ -1027,6 +1040,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 25. The Time Machine
   {
     id: "ol-time-machine",
+    gutenbergId: 35,
     title: "The Time Machine",
     author: "H.G. Wells",
     coverUrl: "https://covers.openlibrary.org/b/id/8235132-L.jpg",
@@ -1070,6 +1084,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 26. Jane Eyre
   {
     id: "ol-jane-eyre",
+    gutenbergId: 1260,
     title: "Jane Eyre",
     author: "Charlotte Brontë",
     coverUrl: "https://covers.openlibrary.org/b/id/12836242-L.jpg",
@@ -1112,6 +1127,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 27. The Count of Monte Cristo
   {
     id: "ol-monte-cristo",
+    gutenbergId: 1184,
     title: "The Count of Monte Cristo",
     author: "Alexandre Dumas",
     coverUrl: "https://covers.openlibrary.org/b/id/8235135-L.jpg",
@@ -1154,6 +1170,7 @@ export const REAL_CURATED_BOOKS: BookItem[] = [
   // 28. The Prince
   {
     id: "ol-prince",
+    gutenbergId: 1232,
     title: "The Prince",
     author: "Niccolò Machiavelli",
     coverUrl: "https://covers.openlibrary.org/b/id/8235138-L.jpg",

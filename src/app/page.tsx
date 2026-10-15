@@ -5,14 +5,14 @@ import { StorefrontHero } from '@/components/books/StorefrontHero';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
 import { BookItem } from '@/types/book';
 import { searchOpenLibrary, fetchBooksBySubject } from '@/lib/openLibrary';
+import { fetchCanonBooks } from '@/lib/gutenberg';
+import { proceduralCover } from '@/lib/uniqueCover';
 import { InstantSampleReader } from '@/components/books/InstantSampleReader';
 import { PdfDocumentReader } from '@/components/books/PdfDocumentReader';
-import { GSAPReadingExperience } from '@/components/books/GSAPReadingExperience';
-import { KineticBookTrailer } from '@/components/books/KineticBookTrailer';
 import { ArchivalFlourish } from '@/components/books/ArchivalFlourish';
-import { BookPurchaseModal } from '@/components/books/BookPurchaseModal';
 import { PersonalBookshelfDrawer } from '@/components/books/PersonalBookshelfDrawer';
-import anime from '@/lib/anime';
+import dynamic from 'next/dynamic';
+import { CATEGORIES, subjectFor } from '@/lib/categories';
 import {
   BookOpen,
   Search,
@@ -25,10 +25,23 @@ import {
   Sparkles,
   BookMarked,
   FileText,
-  ShoppingBag,
   Bookmark,
   Star,
 } from 'lucide-react';
+
+// Heavy below-the-fold sections are split into their own chunks and fetched
+// after first paint — three.js stays inline for the hero, gsap and the
+// trailer engine no longer block the initial paint.
+const GSAPReadingExperience = dynamic(() =>
+  import('@/components/books/GSAPReadingExperience').then((m) => ({
+    default: m.GSAPReadingExperience,
+  }))
+);
+const KineticBookTrailer = dynamic(() =>
+  import('@/components/books/KineticBookTrailer').then((m) => ({
+    default: m.KineticBookTrailer,
+  }))
+);
 
 export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState('');
@@ -37,8 +50,6 @@ export default function HomePage() {
   const [isSampleOpen, setIsSampleOpen] = useState(false);
   const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
   const [isPdfOpen, setIsPdfOpen] = useState(false);
-  const [purchaseBook, setPurchaseBook] = useState<BookItem | null>(null);
-  const [isPurchaseOpen, setIsPurchaseOpen] = useState(false);
   const [isBookshelfOpen, setIsBookshelfOpen] = useState(false);
   const [bookshelf, setBookshelf] = useState<BookItem[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -46,24 +57,24 @@ export default function HomePage() {
   const [isSearching, setIsSearching] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [page, setPage] = useState(1);
+  // Size of the open-source (Project Gutenberg) library, learned from /api/canon.
+  const [canonTotal, setCanonTotal] = useState(0);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // "Read 3D" requests: book to surface in the hero carousel + nonce so
+  // requesting the same book twice still triggers a fresh selection.
+  const [openBookRequest, setOpenBookRequest] = useState<{
+    book: BookItem;
+    nonce: number;
+  } | null>(null);
+  const scrollBarRef = useRef<HTMLDivElement>(null);
 
-  const categories = [
-    'All',
-    'Sci-Fi',
-    'Classic Literature',
-    'Philosophy',
-    'Mystery',
-    'Fantasy',
-    'History',
-    'Psychology',
-    'Adventure',
-    'Literary Fiction',
-  ];
+  const categories = CATEGORIES;
 
-  // Load user's saved bookshelf on mount
+  // Load user's saved bookshelf on mount (deferred one tick so the effect
+  // body never sets state synchronously — also keeps hydration clean).
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    const t = setTimeout(() => {
+      if (typeof window === 'undefined') return;
       try {
         const stored = localStorage.getItem('bibliotheca_my_bookshelf');
         if (stored) {
@@ -72,60 +83,121 @@ export default function HomePage() {
       } catch (err) {
         console.error('Failed to load bookshelf from storage:', err);
       }
-    }
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
-  // Live Open Library search and category updates
+  // Scroll progress hairline: writes the transform directly (no state churn),
+  // coalesced to one write per animation frame.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const el = scrollBarRef.current;
+      if (!el) return;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const progress = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      el.style.transform = `scaleX(${progress})`;
+    };
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
+  // Live Open Library search and category updates.
+  // The body runs one tick later so the effect never sets state
+  // synchronously; cleanup cancels both the deferred run and any debounce.
   useEffect(() => {
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
-    setPage(1);
+    let isCancelled = false;
 
-    if (searchQuery.trim() !== '') {
-      setIsSearching(true);
-      searchTimeoutRef.current = setTimeout(async () => {
-        try {
-          const results = await searchOpenLibrary(searchQuery, 24, 1);
-          if (results.length > 0) {
-            setBooks(results);
-          }
-        } catch (err) {
-          console.error('Search failed:', err);
-        } finally {
-          setIsSearching(false);
-        }
-      }, 350);
-    } else if (selectedCategory === 'All') {
-      setBooks(REAL_CURATED_BOOKS);
-      setIsSearching(false);
-    } else {
-      setIsSearching(true);
-      const subjectMap: Record<string, string> = {
-        'Sci-Fi': 'science_fiction',
-        'Classic Literature': 'classic_literature',
-        'Philosophy': 'philosophy',
-        'Mystery': 'mystery',
-        'Fantasy': 'fantasy',
-        'History': 'history',
-        'Psychology': 'psychology',
-        'Adventure': 'adventure',
-        'Literary Fiction': 'fiction',
-      };
-      const subject = subjectMap[selectedCategory] || selectedCategory.toLowerCase();
-      fetchBooksBySubject(subject, 24, 0)
-        .then((fetched) => {
-          if (fetched && fetched.length > 0) {
-            setBooks(fetched);
-          } else {
-            const filtered = REAL_CURATED_BOOKS.filter(
-              (b) => b.genre.toLowerCase() === selectedCategory.toLowerCase()
-            );
-            setBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
-          }
-        })
-        .finally(() => setIsSearching(false));
-    }
+    const run = () => {
+      setPage(1);
 
+      if (searchQuery.trim() !== '') {
+        setIsSearching(true);
+        searchTimeoutRef.current = setTimeout(async () => {
+          try {
+            const results = await searchOpenLibrary(searchQuery, 24, 1);
+            if (results.length > 0) {
+              setBooks(results);
+            } else {
+              // Open Library came up empty — search the open-source canon,
+              // whose volumes are all full-text readable.
+              const canon = await fetchCanonBooks({ q: searchQuery, page: 1, limit: 24 });
+              setBooks(canon.books);
+            }
+          } catch (err) {
+            console.error('Search failed:', err);
+          } finally {
+            if (!isCancelled) setIsSearching(false);
+          }
+        }, 350);
+      } else if (selectedCategory === 'All') {
+        // Curated highlights render instantly, then the home screen fills
+        // straight from the 1,600+ volume open library — every one of those
+        // is fully readable.
+        setBooks(REAL_CURATED_BOOKS);
+        setIsSearching(false);
+        fetchCanonBooks({ page: 1, limit: 48 })
+          .then((res) => {
+            if (isCancelled || res.books.length === 0) return;
+            setCanonTotal(res.total);
+            setBooks((prev) => {
+              const ids = new Set(prev.map((b) => b.id));
+              return [...prev, ...res.books.filter((b) => !ids.has(b.id))];
+            });
+          })
+          .catch(() => undefined);
+      } else if (selectedCategory === 'Public Domain') {
+        setIsSearching(true);
+        fetchCanonBooks({ page: 1, limit: 24 })
+          .then((res) => {
+            if (isCancelled) return;
+            setCanonTotal(res.total);
+            setBooks(res.books.length > 0 ? res.books : REAL_CURATED_BOOKS);
+          })
+          .catch(() => {
+            if (isCancelled) return;
+            setBooks(REAL_CURATED_BOOKS);
+          })
+          .finally(() => {
+            if (!isCancelled) setIsSearching(false);
+          });
+      } else {
+        setIsSearching(true);
+        const subject = subjectFor(selectedCategory);
+        fetchBooksBySubject(subject, 24, 0)
+          .then((fetched) => {
+            if (isCancelled) return;
+            if (fetched && fetched.length > 0) {
+              setBooks(fetched);
+            } else {
+              const filtered = REAL_CURATED_BOOKS.filter(
+                (b) => b.genre.toLowerCase() === selectedCategory.toLowerCase()
+              );
+              setBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
+            }
+          })
+          .finally(() => {
+            if (!isCancelled) setIsSearching(false);
+          });
+      }
+    };
+
+    const timer = setTimeout(run, 0);
     return () => {
+      isCancelled = true;
+      clearTimeout(timer);
       if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     };
   }, [searchQuery, selectedCategory]);
@@ -148,33 +220,24 @@ export default function HomePage() {
         } else {
           setToastMessage('No additional volumes found for this search.');
         }
-      } else if (selectedCategory === 'All') {
-        // Fetch diverse subjects from Open Library
-        const extraSubjects = ['fantasy', 'history', 'adventure', 'biography', 'science_fiction'];
-        const randomSubject = extraSubjects[nextPage % extraSubjects.length];
-        const fetched = await fetchBooksBySubject(randomSubject, 24, (nextPage - 1) * 24);
-        if (fetched.length > 0) {
+      } else if (selectedCategory === 'All' || selectedCategory === 'Public Domain') {
+        // Page deeper into the open-source Project Gutenberg library —
+        // every volume here is full-text readable.
+        const res = await fetchCanonBooks({ page: nextPage, limit: 24 });
+        if (res.books.length > 0) {
+          setCanonTotal(res.total);
           setBooks((prev) => {
             const ids = new Set(prev.map((b) => b.id));
-            const newBooks = fetched.filter((b) => !ids.has(b.id));
+            const newBooks = res.books.filter((b) => !ids.has(b.id));
             return [...prev, ...newBooks];
           });
           setPage(nextPage);
-          setToastMessage(`Cataloged 24 additional volumes from Open Library`);
+          setToastMessage(`Loaded ${res.books.length} more full-text volumes • ${res.total} available`);
+        } else {
+          setToastMessage('You have reached the end of the open library.');
         }
       } else {
-        const subjectMap: Record<string, string> = {
-          'Sci-Fi': 'science_fiction',
-          'Classic Literature': 'classic_literature',
-          'Philosophy': 'philosophy',
-          'Mystery': 'mystery',
-          'Fantasy': 'fantasy',
-          'History': 'history',
-          'Psychology': 'psychology',
-          'Adventure': 'adventure',
-          'Literary Fiction': 'fiction',
-        };
-        const subject = subjectMap[selectedCategory] || selectedCategory.toLowerCase();
+        const subject = subjectFor(selectedCategory);
         const offset = (nextPage - 1) * 24;
         const fetched = await fetchBooksBySubject(subject, 24, offset);
         if (fetched.length > 0) {
@@ -215,16 +278,11 @@ export default function HomePage() {
     setIsPdfOpen(true);
   };
 
-  const handleOpenPurchase = (book: BookItem) => {
-    setIsSampleOpen(false);
-    setPurchaseBook(book);
-    setIsPurchaseOpen(true);
-  };
-
   const handleOpen3DVolume = (book: BookItem) => {
     setIsPdfOpen(false);
     setIsSampleOpen(false);
-    setIsPurchaseOpen(false);
+    // Ask the hero carousel to surface (and select) this volume.
+    setOpenBookRequest({ book, nonce: Date.now() });
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -241,16 +299,22 @@ export default function HomePage() {
   };
 
   const handleAddedToLibrary = (book: BookItem) => {
-    if (!bookshelf.some((b) => b.id === book.id)) {
-      setBookshelf((prev) => [...prev, book]);
-    }
+    setBookshelf((prev) => {
+      if (prev.some((b) => b.id === book.id)) return prev;
+      const updated = [...prev, book];
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('bibliotheca_my_bookshelf', JSON.stringify(updated));
+      }
+      return updated;
+    });
     setToastMessage(`"${book.title}" added to your personal bookshelf!`);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
   const handleRandomVolume = () => {
-    const randomIndex = Math.floor(Math.random() * books.length);
-    const chosen = books[randomIndex] || books[0];
+    const pool = books.length > 0 ? books : REAL_CURATED_BOOKS;
+    if (pool.length === 0) return;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
     handleOpenPdf(chosen);
     setToastMessage(`Opening archival volume: "${chosen.title}" by ${chosen.author}`);
     setTimeout(() => setToastMessage(null), 3500);
@@ -267,29 +331,33 @@ export default function HomePage() {
     }
   };
 
-  // Anime.js Staggered Shelf Entrance on Filter/Search updates
+  // A new search/filter renders a fresh shelf; drop any pending 3D request so
+  // a previously requested volume doesn't stay pinned at the front of the stage.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      anime({
-        targets: '.shelf-book-card',
-        translateY: [20, 0],
-        opacity: [0, 1],
-        scale: [0.98, 1],
-        delay: anime.stagger(30, { start: 10 }),
-        duration: 450,
-        easing: 'easeOutExpo',
-      });
-    }
-  }, [selectedCategory, searchQuery, books]);
+    const raf = requestAnimationFrame(() => setOpenBookRequest(null));
+    return () => cancelAnimationFrame(raf);
+  }, [selectedCategory, searchQuery]);
 
   return (
     <main
       id="main-content"
-      className="overflow-x-hidden w-full max-w-full min-h-[100dvh] bg-[#090807] text-neutral-200 selection:bg-amber-400 selection:text-neutral-950 font-sans"
+      className="overflow-x-hidden w-full max-w-full min-h-[100dvh] bg-[#14110c] text-neutral-200 selection:bg-amber-400 selection:text-neutral-950 font-sans"
     >
+      {/* Reading progress hairline — driven imperatively (no re-renders) */}
+      <div
+        aria-hidden="true"
+        className="fixed top-0 left-0 right-0 h-0.5 z-[60] bg-gradient-to-r from-amber-500 via-amber-300 to-amber-500 origin-left pointer-events-none"
+        style={{ transform: 'scaleX(0)' }}
+        ref={scrollBarRef}
+      />
+
       {/* Toast Alert */}
       {toastMessage && (
-        <div className="fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl editorial-glass text-white shadow-2xl animate-in slide-in-from-top-4 duration-300 border border-neutral-800">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-6 right-6 z-50 flex items-center gap-3 px-5 py-3 rounded-xl editorial-glass text-white shadow-2xl anim-toast-in border border-neutral-800"
+        >
           <CheckCircle2 className="w-5 h-5 text-amber-400" />
           <span className="text-sm font-medium">{toastMessage}</span>
         </div>
@@ -297,7 +365,7 @@ export default function HomePage() {
 
       {/* Floating Island Navigation */}
       <header className="fixed top-3 sm:top-5 left-0 right-0 z-50 px-3 sm:px-6 pointer-events-none">
-        <div className="max-w-6xl mx-auto h-14 sm:h-16 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-4 rounded-full border border-neutral-800/80 bg-[#090807]/90 backdrop-blur-2xl shadow-2xl pointer-events-auto ring-1 ring-white/5">
+        <div className="max-w-6xl mx-auto h-14 sm:h-16 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-4 rounded-full border border-neutral-800/80 bg-[#14110c]/90 backdrop-blur-2xl shadow-2xl pointer-events-auto ring-1 ring-white/5">
           {/* Brand Mark */}
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-neutral-950 font-bold shadow-md shadow-amber-500/20">
@@ -320,6 +388,7 @@ export default function HomePage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Search the catalog"
               placeholder="Search 1,000s of books (Dune, Orwell, Kafka, Tolstoy...)"
               className="w-full pl-9 pr-8 py-1.5 sm:py-2 rounded-full bg-neutral-900/90 border border-neutral-800 text-xs sm:text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-amber-400/60 focus:ring-1 focus:ring-amber-400/30 transition-all font-sans"
             />
@@ -374,36 +443,48 @@ export default function HomePage() {
           selectedCategory={selectedCategory}
           onCategoryChange={setSelectedCategory}
           onOpenSample={handleOpenSample}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          openBookRequest={openBookRequest}
         />
       </div>
 
-      {/* Literary Laurels Infinite Marquee */}
-      <div className="w-full py-6 border-y border-neutral-800/80 bg-[#070605] overflow-hidden">
-        <div className="animate-marquee whitespace-nowrap flex items-center gap-12 text-xs font-mono uppercase tracking-[0.25em] text-neutral-400">
-          <span className="flex items-center gap-2.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            1,000s of Authentic Editions to Read &amp; Buy
-          </span>
-          <span className="flex items-center gap-2.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Collector Clothbound &amp; Hardcover Volumes
-          </span>
-          <span className="flex items-center gap-2.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Nobel Prize &amp; Pulitzer Laureates
-          </span>
-          <span className="flex items-center gap-2.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Open Library Global Public Record
-          </span>
-          <span className="flex items-center gap-2.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            High-Resolution Archival Scans
-          </span>
-          <span className="flex items-center gap-2.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-            Instant Interactive 3D Simulation
-          </span>
+      {/* Literary Laurels Infinite Marquee — two identical copies so the -50%
+          keyframe loops seamlessly */}
+      <div className="w-full py-6 border-y border-neutral-800/80 bg-[#0d0a07] overflow-hidden">
+        <div className="animate-marquee whitespace-nowrap flex text-xs font-mono uppercase tracking-[0.25em] text-neutral-400">
+          {[0, 1].map((copy) => (
+            <div
+              key={copy}
+              aria-hidden={copy === 1}
+              className="flex items-center gap-12 pr-12 shrink-0"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                1,000s of Authentic Editions &bull; Every One Full Text
+              </span>
+              <span className="flex items-center gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                Collector Clothbound &amp; Hardcover Volumes
+              </span>
+              <span className="flex items-center gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                Nobel Prize &amp; Pulitzer Laureates
+              </span>
+              <span className="flex items-center gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                Open Library Global Public Record
+              </span>
+              <span className="flex items-center gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                High-Resolution Archival Scans
+              </span>
+              <span className="flex items-center gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                Instant Interactive 3D Simulation
+              </span>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -415,10 +496,10 @@ export default function HomePage() {
               <ArchivalFlourish label="OPEN ARCHIVE CANON • 1000s OF VOLUMES" />
             </div>
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-normal tracking-tight text-[#f4efe6]">
-              Real Books to Buy &amp; Read
+              Real Books, Free to Read
             </h2>
             <p className="text-sm text-neutral-400 mt-2 max-w-xl leading-relaxed font-sans font-normal">
-              Acquire physical clothbound hardcovers, trade paperbacks, or read authentic full text in our interactive WebGL 3D book engine and high-res archival PDFs.
+              Full, unabridged public-domain texts &mdash; open any volume in our interactive WebGL 3D book engine or the high-resolution archival reader. No paywalls, no accounts.
             </p>
           </div>
 
@@ -500,12 +581,13 @@ export default function HomePage() {
           <>
             {/* Shelf Cards with Clean Archival Presentation */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {books.map((book) => (
+              {books.map((book, cardIndex) => (
                 <div
                   key={book.id}
                   className="shelf-book-card group relative p-1 rounded-2xl bg-neutral-900/60 border border-neutral-800/80 hover:border-amber-400/40 transition-all duration-300 shadow-xl"
+                  style={{ '--card-index': Math.min(cardIndex, 15) } as React.CSSProperties}
                 >
-                  <article className="h-full flex flex-col justify-between p-5 rounded-[calc(1rem-0.125rem)] bg-[#100f0d]">
+                  <article className="h-full flex flex-col justify-between p-5 rounded-[calc(1rem-0.125rem)] bg-[#1b1611]">
                     <div>
                       <div className="flex gap-4">
                         {/* Book Thumbnail Cover */}
@@ -515,9 +597,19 @@ export default function HomePage() {
                         >
                           <img
                             src={book.coverUrl}
-                            alt={book.title}
+                            alt={`Cover of ${book.title} by ${book.author}`}
                             className="w-full h-full object-cover"
                             loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (img.dataset.coverFallback === '1') {
+                                img.style.display = 'none';
+                                return;
+                              }
+                              img.dataset.coverFallback = '1';
+                              img.src = proceduralCover(book.title, book.author, book.genre, book.id);
+                            }}
                           />
                           {/* Spine shading */}
                           <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/60 via-white/10 to-transparent pointer-events-none" />
@@ -546,42 +638,32 @@ export default function HomePage() {
                           <div className="mt-2 text-[11px] text-neutral-500 font-mono space-y-0.5">
                             <div className="truncate">{book.publisher || 'Open Library Press'}</div>
                             <div className="text-neutral-400">
-                              {book.pages ? `${book.pages} pages` : 'Archival Edition'}
+                              {book.pages
+                                ? `${book.pages} pages`
+                                : book.gutenbergId
+                                ? 'Full Text Edition'
+                                : 'Archival Edition'}
                             </div>
                           </div>
 
-                          {/* Price Tag & Stock */}
-                          <div className="mt-2.5 flex items-center justify-between">
-                            <span className="font-mono text-sm font-bold text-amber-400">
-                              ${book.price.toFixed(2)} USD
-                            </span>
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                              In Stock
+                          {/* Readability status */}
+                          <div className="mt-2.5">
+                            <span
+                              className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                                book.gutenbergId
+                                  ? 'bg-amber-500/10 text-amber-300 border-amber-400/30'
+                                  : 'bg-neutral-800/60 text-neutral-400 border-neutral-700/60'
+                              }`}
+                            >
+                              {book.gutenbergId ? 'Full Text • Free' : 'Excerpt • Archive'}
                             </span>
                           </div>
                         </div>
                       </div>
-
-                      {/* Brief description blurb */}
-                      {book.description && (
-                        <p className="mt-3 text-xs text-neutral-400/90 line-clamp-2 leading-relaxed">
-                          {book.description}
-                        </p>
-                      )}
                     </div>
 
-                    {/* Actions: Buy Volume + Dual Reading Formats */}
-                    <div className="mt-5 pt-3.5 border-t border-neutral-800/80 space-y-2">
-                      {/* Primary Buy Action */}
-                      <button
-                        onClick={() => handleOpenPurchase(book)}
-                        className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500/20 to-amber-400/20 hover:from-amber-500/30 hover:to-amber-400/30 active:scale-[0.99] text-amber-300 text-xs font-bold transition-all border border-amber-400/30 cursor-pointer shadow-sm"
-                        title="Acquire this real book in clothbound, hardcover, or digital format"
-                      >
-                        <ShoppingBag className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Buy Volume &bull; ${book.price.toFixed(2)}</span>
-                      </button>
-
+                    {/* Actions: dual reading formats */}
+                    <div className="mt-5 pt-3.5 border-t border-neutral-800/80">
                       {/* Reading formats */}
                       <div className="flex items-center gap-2">
                         <button
@@ -610,7 +692,10 @@ export default function HomePage() {
             {/* Load More Volumes (Infinite Pagination Engine) */}
             <div className="mt-14 text-center space-y-3">
               <div className="text-xs font-mono text-neutral-500">
-                Displaying {books.length} volumes from global archive
+                Displaying {books.length} volumes
+                {canonTotal > 0
+                  ? ` of ${canonTotal.toLocaleString()} in the open library`
+                  : ' from the global archive'}
               </div>
               <button
                 onClick={handleLoadMore}
@@ -620,7 +705,7 @@ export default function HomePage() {
                 {isLoadingMore ? (
                   <>
                     <div className="w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-                    <span>Fetching more volumes from Open Library...</span>
+                    <span>Fetching more volumes from the open library...</span>
                   </>
                 ) : (
                   <>
@@ -635,7 +720,7 @@ export default function HomePage() {
       </section>
 
       {/* 3. PHYSICAL ARCHIVE & TYPOGRAPHIC EXCELLENCE BENTO */}
-      <section className="border-t border-neutral-800/80 bg-[#0e0d0b] py-24 md:py-36">
+      <section className="border-t border-neutral-800/80 bg-[#191410] py-24 md:py-36">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="mb-12 max-w-3xl">
             <span className="text-xs font-mono text-amber-400 tracking-wider uppercase mb-2 block">
@@ -651,7 +736,7 @@ export default function HomePage() {
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
             {/* Card 1: 3D Hardcover Physics */}
-            <div className="md:col-span-8 p-6 sm:p-8 rounded-3xl bg-[#12110e] border border-neutral-800/80 shadow-2xl flex flex-col justify-between">
+            <div className="md:col-span-8 p-6 sm:p-8 rounded-3xl bg-[#1e1913] border border-neutral-800/80 shadow-2xl flex flex-col justify-between">
               <div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25 mb-4">
                   <BookMarked className="w-3.5 h-3.5 text-amber-400" />
@@ -682,7 +767,7 @@ export default function HomePage() {
             </div>
 
             {/* Card 2: Open Library Global Public Access */}
-            <div className="md:col-span-4 p-6 sm:p-8 rounded-3xl bg-[#12110e] border border-neutral-800/80 shadow-xl flex flex-col justify-between">
+            <div className="md:col-span-4 p-6 sm:p-8 rounded-3xl bg-[#1e1913] border border-neutral-800/80 shadow-xl flex flex-col justify-between">
               <div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25 mb-4">
                   <Library className="w-3.5 h-3.5 text-amber-400" />
@@ -692,7 +777,7 @@ export default function HomePage() {
                   Open Library Digital Repository
                 </h3>
                 <p className="text-xs text-neutral-400 mt-3 leading-relaxed">
-                  Direct connection with the global public registry of literature, providing verified archival covers, original edition dates, and thousands of real books for study and purchase.
+                  Direct connection with the global public registry of literature, providing verified archival covers, original edition dates, and thousands of real books for study and reading.
                 </p>
               </div>
 
@@ -714,7 +799,7 @@ export default function HomePage() {
       />
 
       {/* 6. LITERARY INVITATION SECTION */}
-      <section className="py-24 md:py-36 px-4 sm:px-6 bg-[#070605] border-b border-neutral-800/80 relative overflow-hidden">
+      <section className="py-24 md:py-36 px-4 sm:px-6 bg-[#0d0a07] border-b border-neutral-800/80 relative overflow-hidden">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[250px] bg-amber-500/5 blur-[160px] pointer-events-none rounded-full" />
         <div className="max-w-3xl mx-auto text-center space-y-6 relative z-10">
           <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-mono uppercase tracking-widest bg-amber-500/10 text-amber-300 border border-amber-500/25">
@@ -748,7 +833,7 @@ export default function HomePage() {
       </section>
 
       {/* Editorial Footer */}
-      <footer className="py-14 border-t border-neutral-800/80 bg-[#060504] text-neutral-400 text-xs">
+      <footer className="py-14 border-t border-neutral-800/80 bg-[#0e0b08] text-neutral-400 text-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8 pb-10 border-b border-neutral-800/60">
             <div className="space-y-3">
@@ -832,17 +917,7 @@ export default function HomePage() {
         onClose={() => setIsSampleOpen(false)}
         onSwitchTo3D={handleOpen3DVolume}
         onSwitchToPdf={handleOpenPdf}
-        onBuy={(b) => handleOpenPurchase(b)}
-      />
-
-      {/* Real Book Purchase Modal */}
-      <BookPurchaseModal
-        book={purchaseBook}
-        isOpen={isPurchaseOpen}
-        onClose={() => setIsPurchaseOpen(false)}
-        onRead3D={handleOpen3DVolume}
-        onReadPdf={handleOpenPdf}
-        onAddedToLibrary={handleAddedToLibrary}
+        onAddToShelf={handleAddedToLibrary}
       />
 
       {/* Personal Bookshelf Drawer */}

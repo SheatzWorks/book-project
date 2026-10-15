@@ -5,6 +5,8 @@ import { Play, Pause, RotateCcw, Volume2, VolumeX, Sparkles, Film, ArrowRight } 
 import { FEATURED_BOOKS } from '@/data/featuredBooks';
 import { BookItem } from '@/types/book';
 import { playPageFlipSound } from './sound';
+import { useOnScreen, useReducedMotion } from '@/lib/ui-hooks';
+import { proceduralCover } from '@/lib/uniqueCover';
 
 /**
  * Deterministic Remotion Spring Physics Solver
@@ -66,6 +68,28 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
   const [soundEnabled, setSoundEnabled] = useState(false);
   const animFrameRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+
+  // Only burn frames while the trailer is actually visible in the viewport,
+  // the tab is frontmost, and the visitor hasn't asked for reduced motion
+  // (reduced motion still allows an explicit manual play).
+  const inView = useOnScreen(sectionRef, '100px');
+  const [tabVisible, setTabVisible] = useState(true);
+  const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    const onVisibility = () => setTabVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (!reducedMotion) return;
+    const raf = requestAnimationFrame(() => setIsPlaying(false));
+    return () => cancelAnimationFrame(raf);
+  }, [reducedMotion]);
+
+  const playbackActive = isPlaying && inView && tabVisible;
 
   const fps = 30;
   const durationInFrames = 360; // 12 seconds total at 30 fps
@@ -123,16 +147,20 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
   const activeBook = FEATURED_BOOKS[activeScene.bookIndex] || FEATURED_BOOKS[0];
   const sceneFrame = frame - activeScene.startFrame;
 
-  // Sound triggering on scene cuts
+  // Sound triggering on scene cuts — keyed on the scene index, not an exact
+  // float frame value (frame ticks are fractional, so `sceneFrame === 1`
+  // almost never fired).
+  const prevSceneIndexRef = useRef(activeSceneIndex);
   useEffect(() => {
-    if (sceneFrame === 1 && soundEnabled) {
-      playPageFlipSound(true);
+    if (prevSceneIndexRef.current !== activeSceneIndex) {
+      prevSceneIndexRef.current = activeSceneIndex;
+      if (soundEnabled) playPageFlipSound(true);
     }
-  }, [sceneFrame, soundEnabled]);
+  }, [activeSceneIndex, soundEnabled]);
 
-  // Frame tick animation loop
+  // Frame tick animation loop — suspended while offscreen/tab-hidden/paused
   useEffect(() => {
-    if (!isPlaying) {
+    if (!playbackActive) {
       lastTimeRef.current = null;
       return;
     }
@@ -153,7 +181,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     };
-  }, [isPlaying, speed, durationInFrames]);
+  }, [playbackActive, speed, durationInFrames]);
 
   // Format timecode (00:04.12)
   const formattedTimecode = useMemo(() => {
@@ -180,7 +208,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
   const coverSpring = remotionSpring({ frame: sceneFrame, fps, config: { damping: 14, mass: 0.7, stiffness: 90 } });
 
   return (
-    <section className="relative w-full max-w-7xl mx-auto px-4 sm:px-6 py-16 md:py-24">
+    <section ref={sectionRef} className="relative w-full max-w-7xl mx-auto px-4 sm:px-6 py-16 md:py-24">
       {/* Section Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
         <div>
@@ -210,7 +238,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
                   : 'text-neutral-400 hover:text-neutral-200'
               }`}
             >
-              {idx === 0 ? 'I. Hail Mary' : idx === 1 ? 'II. Dune' : 'III. Psychology'}
+              {idx === 0 ? 'I. Dune' : idx === 1 ? 'II. 1984' : 'III. Fahrenheit 451'}
             </button>
           ))}
         </div>
@@ -219,7 +247,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
       {/* Main Motion Screen Canvas Container */}
       <div className="relative w-full aspect-[16/10] sm:aspect-[16/9] md:aspect-[21/9] rounded-3xl overflow-hidden editorial-glass border border-neutral-800 shadow-2xl flex flex-col justify-between select-none">
         {/* Background Film Texture & Ambient Lighting */}
-        <div className="absolute inset-0 bg-[#0c0b0a] pointer-events-none" />
+        <div className="absolute inset-0 bg-[#100d09] pointer-events-none" />
         <div
           className="absolute inset-0 opacity-20 pointer-events-none transition-colors duration-700"
           style={{
@@ -257,11 +285,6 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
             <div className="space-y-1.5 sm:space-y-2">
               {activeScene.quote.map((line, lineIdx) => {
                 const lineDelay = lineIdx * 10;
-                const lineProgress = remotionSpring({
-                  frame: Math.max(0, sceneFrame - lineDelay),
-                  fps,
-                  config: { damping: 14, mass: 0.6, stiffness: 110 },
-                });
                 const lineOpacity = remotionInterpolate(sceneFrame - lineDelay, [0, 12], [0, 1]);
                 const translateY = remotionInterpolate(sceneFrame - lineDelay, [0, 18], [24, 0], { easeOutExpo: true });
 
@@ -309,15 +332,24 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
             <div className="relative w-32 sm:w-44 md:w-56 aspect-[3/4] rounded-2xl overflow-hidden shadow-2xl border border-neutral-700/80 bg-neutral-900">
               <img
                 src={activeBook.coverUrl}
-                alt={activeBook.title}
+                alt={`Cover of ${activeBook.title} by ${activeBook.author}`}
                 className="w-full h-full object-cover"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (img.dataset.coverFallback === '1') {
+                    img.style.display = 'none';
+                    return;
+                  }
+                  img.dataset.coverFallback = '1';
+                  img.src = proceduralCover(activeBook.title, activeBook.author, activeBook.genre, activeBook.id);
+                }}
               />
               <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/70 via-white/10 to-transparent pointer-events-none" />
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
               
               <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between">
                 <span className="text-[11px] font-mono font-bold text-amber-300">
-                  ${activeBook.price.toFixed(2)}
+                  {activeBook.gutenbergId ? 'Full Text • Free' : 'Open Archive'}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-sans font-semibold text-white bg-black/60 px-2 py-0.5 rounded backdrop-blur-md">
                   Sample <ArrowRight className="w-2.5 h-2.5" />
@@ -337,6 +369,7 @@ export function KineticBookTrailer({ onOpenSample }: KineticBookTrailerProps) {
               max={durationInFrames}
               step={0.5}
               value={frame}
+              aria-label="Scrub trailer timeline"
               onChange={(e) => {
                 setFrame(parseFloat(e.target.value));
                 setIsPlaying(false);
