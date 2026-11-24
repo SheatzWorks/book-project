@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { BookItem } from '@/types/book';
 import {
   BookOpen,
@@ -10,7 +10,9 @@ import {
   VolumeX,
   X,
   FileText,
+  Sparkles,
 } from 'lucide-react';
+import { AISummaryPanel } from '@/components/books/AISummaryPanel';
 
 interface BookMetaOverlayProps {
   activeBook: BookItem;
@@ -46,6 +48,8 @@ export function BookMetaOverlay({
   onNextSpread,
   onPrevSpread,
 }: BookMetaOverlayProps) {
+  const [showSummary, setShowSummary] = useState(false);
+
   // If in 3D Reading Mode, show the sleek floating Reading Bar
   if (isReadingIn3D) {
     const leftPageNum = currentSpread + 1;
@@ -70,6 +74,21 @@ export function BookMetaOverlay({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {/* On-device summary + spoken reading */}
+            <button
+              onClick={() => setShowSummary((open) => !open)}
+              aria-expanded={showSummary}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all active:scale-95 cursor-pointer ${
+                showSummary
+                  ? 'bg-amber-500/20 border-amber-600/40 text-amber-800'
+                  : 'bg-black/5 hover:bg-black/10 border-neutral-700/60 text-neutral-300 hover:text-amber-700'
+              }`}
+              title="Summarize this book on this device"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+              <span className="hidden sm:inline">Summary</span>
+            </button>
+
             {/* Format Switcher: Jump to PDF Mode */}
             {onOpenPdfReader && (
               <button
@@ -106,6 +125,13 @@ export function BookMetaOverlay({
             </button>
           </div>
         </div>
+
+        {/* On-device summary drawer */}
+        {showSummary && (
+          <div className="pointer-events-none absolute right-4 top-20 z-40 w-[min(92vw,25rem)] sm:right-6 sm:top-24">
+            <AISummaryPanel book={activeBook} onClose={() => setShowSummary(false)} />
+          </div>
+        )}
 
         {/* Bottom Turn Navigation Bar */}
         <div className="pointer-events-auto max-w-lg mx-auto w-full px-5 py-2.5 rounded-full editorial-glass border border-neutral-800/80 shadow-2xl flex items-center justify-between gap-4 text-xs font-mono">

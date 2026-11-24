@@ -1,0 +1,342 @@
+/**
+ * Main-thread voice client for Kitten TTS.
+ *
+ * Synthesis happens in a module worker (`kitten.worker.ts`) so the reader
+ * never stalls. If a module worker cannot start — some dev-server policies
+ * refuse them — the client transparently synthesizes on the main thread with
+ * a lazily imported copy of the model, which still works, just less smoothly.
+ *
+ * Playback goes through a single AudioContext so `stop()` can always cancel
+ * whatever is currently speaking.
+ */
+import {
+  KITTEN_SAMPLE_RATE,
+  type KittenVoice,
+  type SpeakOptions,
+  type SpokenClip,
+  type VoiceProgress,
+} from './kittenVoices';
+
+interface PendingSynthesis {
+  resolve: (clip: SpokenClip) => void;
+  reject: (error: Error) => void;
+  onProgress?: (progress: VoiceProgress) => void;
+}
+
+interface WorkerReply {
+  id?: number;
+  type?: string;
+  stage?: VoiceProgress['stage'];
+  loaded?: number;
+  total?: number;
+  ready?: boolean;
+  audio?: Float32Array;
+  sampleRate?: number;
+  error?: string;
+}
+
+export interface SpeechHandle {
+  /** Resolves when playback ends, or when `stop()` is called. */
+  finished: Promise<void>;
+  /** Cancels synthesis (if still running) and playback. */
+  stop: () => void;
+}
+
+type AudioContextConstructor = typeof AudioContext;
+
+function abortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('Speech stopped.', 'AbortError');
+  }
+  const error = new Error('Speech stopped.');
+  error.name = 'AbortError';
+  return error;
+}
+
+class KittenVoiceClient {
+  private worker: Worker | null = null;
+  private workerDisabled = false;
+  private pending = new Map<number, PendingSynthesis>();
+  private nextId = 1;
+  private session = 0;
+
+  private localEngine: Promise<import('./kittenTts').KittenTts> | null = null;
+  private context: AudioContext | null = null;
+  private source: AudioBufferSourceNode | null = null;
+  private endPlayback: (() => void) | null = null;
+
+  /** True while audio is actually playing. */
+  get playing(): boolean {
+    return this.source !== null;
+  }
+
+  private spawnWorker(): Worker | null {
+    if (this.worker) return this.worker;
+    if (this.workerDisabled) return null;
+    if (typeof Worker === 'undefined') {
+      this.workerDisabled = true;
+      return null;
+    }
+
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./kitten.worker.ts', import.meta.url), {
+        type: 'module',
+        name: 'bibliotheca-kitten',
+      });
+    } catch {
+      this.workerDisabled = true;
+      return null;
+    }
+
+    worker.onmessage = (event: MessageEvent<WorkerReply>) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+
+      if (data.type === 'progress' && data.stage) {
+        const progress: VoiceProgress = {
+          stage: data.stage,
+          loaded: Number(data.loaded) || 0,
+          total: Number(data.total) || 0,
+        };
+        for (const pending of this.pending.values()) pending.onProgress?.(progress);
+        return;
+      }
+
+      if (typeof data.id !== 'number') return;
+      const pending = this.pending.get(data.id);
+      if (!pending) return;
+      this.pending.delete(data.id);
+
+      if (data.error) {
+        pending.reject(new Error(data.error));
+      } else if (data.audio) {
+        pending.resolve({
+          audio: data.audio,
+          sampleRate: data.sampleRate ?? KITTEN_SAMPLE_RATE,
+        });
+      } else {
+        pending.resolve({ audio: new Float32Array(0), sampleRate: KITTEN_SAMPLE_RATE });
+      }
+    };
+
+    worker.onerror = () => {
+      this.failWorker();
+    };
+    worker.onmessageerror = () => {
+      this.failWorker();
+    };
+
+    this.worker = worker;
+    return worker;
+  }
+
+  private failWorker(): void {
+    const worker = this.worker;
+    this.worker = null;
+    if (worker) worker.terminate();
+    for (const pending of this.pending.values()) {
+      pending.reject(new Error('The voice worker stopped unexpectedly.'));
+    }
+    this.pending.clear();
+  }
+
+  /** Warms the model up so the first spoken summary starts quickly. */
+  async preload(onProgress?: (progress: VoiceProgress) => void): Promise<void> {
+    const worker = this.spawnWorker();
+    if (!worker) {
+      const engine = await this.local();
+      if (onProgress) await engine.synthesize('', { onProgress });
+      return;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const id = this.nextId++;
+      this.pending.set(id, {
+        resolve: () => resolve(),
+        reject,
+        onProgress,
+      });
+      try {
+        worker.postMessage({ type: 'load', id });
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  /**
+   * Speaks `text`. Returns immediately with a handle; await `finished` to know
+   * when the voice has stopped.
+   */
+  speak(text: string, options: SpeakOptions = {}): SpeechHandle {
+    const trimmed = text.trim();
+    const session = ++this.session;
+    let stopped = false;
+
+    const finished = (async () => {
+      if (!trimmed) return;
+      let clip: SpokenClip | null = null;
+      try {
+        clip = await this.synthesize(trimmed, options);
+      } catch (error) {
+        if (stopped || (error as Error)?.name === 'AbortError') return;
+        throw error;
+      }
+      if (stopped || session !== this.session || !clip || clip.audio.length === 0) return;
+      options.onPlaybackStart?.();
+      await this.play(clip, session);
+    })();
+
+    return {
+      finished,
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        this.session += 1;
+        this.cancelSynthesis();
+        this.haltPlayback();
+      },
+    };
+  }
+
+  /** Stops any speech in progress. */
+  stop(): void {
+    this.session += 1;
+    this.cancelSynthesis();
+    this.haltPlayback();
+  }
+
+  private async synthesize(
+    text: string,
+    options: SpeakOptions
+  ): Promise<SpokenClip> {
+    const worker = this.spawnWorker();
+    if (!worker) {
+      const engine = await this.local();
+      const audio = await engine.synthesize(text, options);
+      return { audio, sampleRate: KITTEN_SAMPLE_RATE };
+    }
+
+    const id = this.nextId++;
+    return new Promise<SpokenClip>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject, onProgress: options.onProgress });
+      try {
+        worker.postMessage({
+          type: 'speak',
+          id,
+          text,
+          voice: options.voice,
+          speed: options.speed,
+        });
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  private cancelSynthesis(): void {
+    if (this.pending.size > 0) {
+      for (const pending of this.pending.values()) pending.reject(abortError());
+      this.pending.clear();
+    }
+    // A worker running ONNX cannot be interrupted politely — restart it. The
+    // weights stay in the browser cache, so the next run is cheap.
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+  }
+
+  private local(): Promise<import('./kittenTts').KittenTts> {
+    if (!this.localEngine) {
+      this.localEngine = import('./kittenTts')
+        .then((module) => module.KittenTts.load())
+        .catch((error: unknown) => {
+          this.localEngine = null;
+          throw error;
+        });
+    }
+    return this.localEngine;
+  }
+
+  private audioContext(): AudioContext {
+    if (this.context) return this.context;
+    const Ctor: AudioContextConstructor | undefined =
+      typeof window !== 'undefined'
+        ? window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: AudioContextConstructor })
+            .webkitAudioContext
+        : undefined;
+    if (!Ctor) throw new Error('This browser cannot play audio.');
+    this.context = new Ctor();
+    return this.context;
+  }
+
+  private async play(clip: SpokenClip, session: number): Promise<void> {
+    const context = this.audioContext();
+    if (context.state === 'suspended') await context.resume();
+    if (session !== this.session) return;
+
+    const buffer = context.createBuffer(1, clip.audio.length, clip.sampleRate);
+    const samples = new Float32Array(clip.audio.length);
+    samples.set(clip.audio);
+    buffer.copyToChannel(samples, 0);
+
+    await new Promise<void>((resolve) => {
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(context.destination);
+
+      const finish = () => {
+        if (this.source === source) this.source = null;
+        if (this.endPlayback === finish) this.endPlayback = null;
+        resolve();
+      };
+
+      this.source = source;
+      this.endPlayback = finish;
+      source.onended = finish;
+      source.start();
+    });
+  }
+
+  private haltPlayback(): void {
+    const source = this.source;
+    this.source = null;
+    if (source) {
+      try {
+        source.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+    const finish = this.endPlayback;
+    this.endPlayback = null;
+    finish?.();
+  }
+
+  dispose(): void {
+    this.stop();
+    if (this.context) {
+      void this.context.close().catch(() => undefined);
+      this.context = null;
+    }
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+  }
+}
+
+let client: KittenVoiceClient | null = null;
+
+/** Shared voice client — one worker, one AudioContext. */
+export function getKittenVoice(): KittenVoiceClient {
+  if (!client) client = new KittenVoiceClient();
+  return client;
+}
+
+export type { KittenVoiceClient };
