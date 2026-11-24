@@ -21,8 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import type { BookItem } from '@/types/book';
-import { getBookSummarizer } from '@/lib/ai/summarizerClient';
-import { SUMMARIZER_LABEL } from '@/lib/ai/summarizerCore';
+import { summarizeBook } from '@/lib/ai/summarizerClient';
+import { SUMMARIZER_LABEL, SUMMARIZER_SIZE } from '@/lib/ai/summarizerCore';
 import { getKittenVoice } from '@/lib/ai/kittenClient';
 import {
   KITTEN_VOICES,
@@ -93,36 +93,34 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       if (!mounted.current) return;
       if (!input) {
         throw new Error(
-          'There is no readable text for this volume yet. Open it in the reader once so its text can be fetched, then try again.'
+          'There is no readable text for this volume yet: the archive text could not be fetched, and the catalogue entry is too short to summarize.'
         );
       }
 
       setSource(input.source);
       setPhase('generating');
 
-      const text = await getBookSummarizer().summarize(
+      const text = await summarizeBook(
         { title: book.title, author: book.author, excerpt: input.excerpt },
-        {
-          onProgress: (progress) => {
-            if (!mounted.current) return;
-            if (progress.stage === 'download') {
-              setDownload({
-                label: 'Downloading the on-device model (one time)',
-                percent:
-                  progress.total > 0
-                    ? Math.min(100, Math.round((progress.loaded / progress.total) * 100))
-                    : null,
-              });
-            } else {
-              setDownload({
-                label:
-                  progress.total > 0
-                    ? `Writing the summary (passage ${Math.min(progress.loaded + 1, progress.total)} of ${progress.total})`
-                    : 'Writing the summary on this device…',
-                percent: null,
-              });
-            }
-          },
+        (progress) => {
+          if (!mounted.current) return;
+          if (progress.stage === 'download') {
+            setDownload({
+              label: 'Downloading the on-device model (one time)',
+              percent:
+                progress.total > 0
+                  ? Math.min(100, Math.round((progress.loaded / progress.total) * 100))
+                  : null,
+            });
+          } else {
+            setDownload({
+              label:
+                progress.total > 0
+                  ? `Writing the summary (passage ${Math.min(progress.loaded + 1, progress.total)} of ${progress.total})`
+                  : 'Writing the summary on this device…',
+              percent: null,
+            });
+          }
         }
       );
 
@@ -233,7 +231,8 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
         {phase === 'idle' && !summary && (
           <p className="text-xs leading-relaxed text-neutral-600">
             A private literary summary, written on this device by {SUMMARIZER_LABEL} and
-            read aloud by Kitten TTS. The models download once, then work offline.
+            read aloud by Kitten TTS. The summary model ({SUMMARIZER_SIZE}) downloads
+            once, then everything works offline.
           </p>
         )}
 

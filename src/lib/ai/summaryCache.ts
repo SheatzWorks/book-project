@@ -13,7 +13,9 @@ export interface CachedSummary {
   source: SummarySource;
 }
 
-const STORAGE_KEY = 'bibliotheca:ai-summaries:v1';
+// v2: summaries written by the previous extractor are not regenerated
+// automatically, so the key was bumped when the summarizer model changed.
+const STORAGE_KEY = 'bibliotheca:ai-summaries:v2';
 const MAX_ENTRIES = 150;
 
 type SummaryMap = Record<string, CachedSummary>;

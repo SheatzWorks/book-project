@@ -7,59 +7,28 @@
  */
 import {
   BookSummarizer,
-  SUMMARIZER_MODEL,
   type SummarizerProgress,
   type SummaryRequest,
 } from './summarizerCore';
 
-class BookSummarizerClient {
-  private engine: Promise<BookSummarizer> | null = null;
+let engine: Promise<BookSummarizer> | null = null;
 
-  /** The model shown in the UI. */
-  readonly model = SUMMARIZER_MODEL;
-
-  private load(onProgress?: (progress: SummarizerProgress) => void): Promise<BookSummarizer> {
-    if (!this.engine) {
-      this.engine = BookSummarizer.load(onProgress).catch((error: unknown) => {
-        this.engine = null;
-        throw error;
-      });
-    }
-    return this.engine;
+function load(onProgress?: (progress: SummarizerProgress) => void): Promise<BookSummarizer> {
+  if (!engine) {
+    engine = BookSummarizer.load(onProgress).catch((error: unknown) => {
+      engine = null;
+      throw error;
+    });
   }
-
-  /** Downloads (or reuses) the weights so the first summary starts quickly. */
-  async preload(onProgress?: (progress: SummarizerProgress) => void): Promise<void> {
-    await this.load(onProgress);
-  }
-
-  /** Writes a summary of `request` entirely on this device. */
-  async summarize(
-    request: SummaryRequest,
-    options: { onProgress?: (progress: SummarizerProgress) => void } = {}
-  ): Promise<string> {
-    if (!request.excerpt.trim()) throw new Error('There is nothing to summarize yet.');
-    const summarizer = await this.load(options.onProgress);
-    return summarizer.summarize(request, options.onProgress);
-  }
-
-  /** Releases the wasm runtime; the cached weights make the next load cheap. */
-  async dispose(): Promise<void> {
-    const pending = this.engine;
-    this.engine = null;
-    if (pending) {
-      const summarizer = await pending.catch(() => null);
-      await summarizer?.dispose();
-    }
-  }
+  return engine;
 }
 
-let client: BookSummarizerClient | null = null;
-
-/** Shared summarizer client — one loaded model per session. */
-export function getBookSummarizer(): BookSummarizerClient {
-  if (!client) client = new BookSummarizerClient();
-  return client;
+/** Writes a summary of `request` entirely on this device. */
+export async function summarizeBook(
+  request: SummaryRequest,
+  onProgress?: (progress: SummarizerProgress) => void
+): Promise<string> {
+  if (!request.excerpt.trim()) throw new Error('There is nothing to summarize yet.');
+  const summarizer = await load(onProgress);
+  return summarizer.summarize(request, onProgress);
 }
-
-export type { BookSummarizerClient };

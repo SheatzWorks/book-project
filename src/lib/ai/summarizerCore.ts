@@ -13,9 +13,6 @@
  */
 import { Wllama } from '@wllama/wllama/esm/index.js';
 
-/** GGUF Q4_0 conversion of Falconsai/text_summarization (60.5M params, Apache-2.0). */
-export const SUMMARIZER_MODEL = 'Falconsai/text_summarization · Q4_0';
-
 /** Short name shown in the reader UI. */
 export const SUMMARIZER_LABEL = 'Falconsai T5';
 
@@ -192,9 +189,5 @@ export class BookSummarizer {
       if (text) folded.push(text);
     }
     return dedupeSentences(folded.join(' ')) || notes;
-  }
-
-  dispose(): void {
-    this.wllama.exit();
   }
 }
