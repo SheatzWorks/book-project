@@ -3,8 +3,8 @@
 /**
  * The on-device summary card shown while a volume is open in the 3D reader.
  *
- * Both models are local: Cactus Needle 3 writes the summary, Kitten TTS reads
- * it aloud. The first summary downloads the weights (~35 MB) and shows
+ * Both models are local: a small T5 summarizer writes the summary, Kitten TTS
+ * reads it aloud. The first summary downloads the weights (~39 MB) and shows
  * progress; later summaries are instant and work offline.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,7 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import type { BookItem } from '@/types/book';
-import { getCactusEngine } from '@/lib/ai/cactusEngine';
+import { getBookSummarizer } from '@/lib/ai/summarizerClient';
+import { SUMMARIZER_LABEL } from '@/lib/ai/summarizerCore';
 import { getKittenVoice } from '@/lib/ai/kittenClient';
 import {
   KITTEN_VOICES,
@@ -29,11 +30,7 @@ import {
   type VoiceProgress,
 } from '@/lib/ai/kittenVoices';
 import { readSummary, writeSummary } from '@/lib/ai/summaryCache';
-import {
-  buildSummaryInput,
-  buildSummaryPrompt,
-  type SummarySource,
-} from '@/lib/ai/summaryPrompt';
+import { buildSummaryInput, type SummarySource } from '@/lib/ai/summaryPrompt';
 
 interface AISummaryPanelProps {
   book: BookItem;
@@ -103,22 +100,31 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       setSource(input.source);
       setPhase('generating');
 
-      const engine = getCactusEngine();
-      const text = await engine.summarize(buildSummaryPrompt(book, input), {
-        onProgress: (progress) => {
-          if (!mounted.current) return;
-          setDownload({
-            label:
-              progress.stage === 'model'
-                ? 'Downloading the on-device model (one time)'
-                : 'Preparing the on-device engine',
-            percent:
-              progress.total > 0
-                ? Math.min(100, Math.round((progress.loaded / progress.total) * 100))
-                : null,
-          });
-        },
-      });
+      const text = await getBookSummarizer().summarize(
+        { title: book.title, author: book.author, excerpt: input.excerpt },
+        {
+          onProgress: (progress) => {
+            if (!mounted.current) return;
+            if (progress.stage === 'download') {
+              setDownload({
+                label: 'Downloading the on-device model (one time)',
+                percent:
+                  progress.total > 0
+                    ? Math.min(100, Math.round((progress.loaded / progress.total) * 100))
+                    : null,
+              });
+            } else {
+              setDownload({
+                label:
+                  progress.total > 0
+                    ? `Writing the summary (passage ${Math.min(progress.loaded + 1, progress.total)} of ${progress.total})`
+                    : 'Writing the summary on this device…',
+                percent: null,
+              });
+            }
+          },
+        }
+      );
 
       if (!mounted.current) return;
       if (!text) throw new Error('The model returned an empty summary. Try again.');
@@ -226,8 +232,8 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       <div className="flex flex-col gap-2" aria-live="polite">
         {phase === 'idle' && !summary && (
           <p className="text-xs leading-relaxed text-neutral-600">
-            A private literary summary, written on this device by Cactus Needle 3 and read
-            aloud by Kitten TTS. The models download once, then work offline.
+            A private literary summary, written on this device by {SUMMARIZER_LABEL} and
+            read aloud by Kitten TTS. The models download once, then work offline.
           </p>
         )}
 
@@ -281,7 +287,9 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
               <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
                 {source === 'full-text'
                   ? 'From the full text'
-                  : 'From the catalogue description'}
+                  : source === 'excerpt'
+                    ? "From the book's sample excerpt"
+                    : 'From the catalogue description'}
               </p>
             )}
           </div>
@@ -354,7 +362,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
 
       <p className="flex items-center gap-1.5 text-[10px] leading-relaxed text-neutral-500">
         <Cpu className="h-3 w-3 shrink-0" aria-hidden />
-        Generated locally by Cactus Needle 3 · Voice by Kitten TTS. Nothing leaves this device.
+        Generated locally by {SUMMARIZER_LABEL} · Voice by Kitten TTS. Nothing leaves this device.
       </p>
     </section>
   );
