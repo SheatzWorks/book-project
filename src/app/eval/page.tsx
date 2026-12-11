@@ -35,6 +35,7 @@ export default function EvalPage() {
     setRows([]);
     const t5 = await BookSummarizer.load(undefined, 't5');
     const smol = await BookSummarizer.load(undefined, 'smollm2');
+    const allResults = [];
     for (const b of BOOKS) {
       const raw = await fetchGutenbergText(b.id);
       if (!raw) continue;
@@ -51,9 +52,20 @@ export default function EvalPage() {
         const t0 = performance.now();
         const out = await fn();
         const ms = Math.round(performance.now() - t0);
-        setRows(r => [...r, { book: b.title, model, ms, ...scoreSummary(out, text, bodies) }]);
+        const scores = scoreSummary(out, text, bodies);
+        const row = { book: b.title, model, ms, ...scores };
+        setRows(r => [...r, row]);
+        allResults.push({ ...row, summary: out });
       }
     }
+    // Download results as JSON
+    const blob = new Blob([JSON.stringify(allResults, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'eval-results.json';
+    a.click();
+    URL.revokeObjectURL(url);
     setBusy(false);
   }
 
