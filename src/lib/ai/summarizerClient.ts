@@ -1,34 +1,38 @@
 /**
- * Main-thread client for the on-device summarizer.
- *
- * Inference itself already runs off-thread: wllama owns a worker that drives
- * the wasm runtime, so the reader stays responsive while a summary is written.
- * The model is loaded once per session and reused by every summary.
+ * Main-thread client. Single-flight guard prevents two summaries interleaving on
+ * one runtime; AbortSignal cancels on reader close; extractive fallback keeps the
+ * feature working with zero download when the model cannot load.
  */
-import {
-  BookSummarizer,
-  type SummarizerProgress,
-  type SummaryRequest,
-} from './summarizerCore';
+import { BookSummarizer, extractiveSummary, type SummarizerProgress, type SummaryRequest } from './summarizerCore';
 
 let engine: Promise<BookSummarizer> | null = null;
+let inFlight = false;
 
-function load(onProgress?: (progress: SummarizerProgress) => void): Promise<BookSummarizer> {
+function load(onProgress?: (p: SummarizerProgress) => void): Promise<BookSummarizer> {
   if (!engine) {
-    engine = BookSummarizer.load(onProgress).catch((error: unknown) => {
-      engine = null;
-      throw error;
-    });
+    engine = BookSummarizer.load(onProgress).catch((error: unknown) => { engine = null; throw error; });
   }
   return engine;
 }
 
-/** Writes a summary of `request` entirely on this device. */
 export async function summarizeBook(
   request: SummaryRequest,
-  onProgress?: (progress: SummarizerProgress) => void
+  onProgress?: (p: SummarizerProgress) => void,
+  signal?: AbortSignal
 ): Promise<string> {
   if (!request.excerpt.trim()) throw new Error('There is nothing to summarize yet.');
-  const summarizer = await load(onProgress);
-  return summarizer.summarize(request, onProgress);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (inFlight) throw new Error('A summary is already being written — please wait for it to finish.');
+  inFlight = true;
+  try {
+    let summarizer: BookSummarizer;
+    try {
+      summarizer = await load(onProgress);
+    } catch {
+      return extractiveSummary(request.excerpt);
+    }
+    return await summarizer.summarize(request, onProgress, signal);
+  } finally {
+    inFlight = false;
+  }
 }

@@ -6,6 +6,7 @@ import { getBookPdfUrl } from '@/lib/bookReaderContent';
 import { PageContent } from './textures';
 import { useModalTransition, useScrollLock, useFocusTrap } from '@/lib/ui-hooks';
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
+import { loadReadingPosition, saveReadingPosition } from '@/lib/readingProgress';
 import {
   X,
   ChevronLeft,
@@ -37,14 +38,32 @@ export function PdfDocumentReader({
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [viewMode, setViewMode] = useState<'double' | 'single'>('double');
   const [showThumbnails, setShowThumbnails] = useState(false);
+  const [hasRestoredPosition, setHasRestoredPosition] = React.useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [prevBookId, setPrevBookId] = useState(book?.id);
 
   // Mount/exit lifecycle: scroll lock + focus containment (Escape already
   // handled by the reader's own shortcut map below).
   const { mounted, visible } = useModalTransition(isOpen);
   useScrollLock(mounted);
   useFocusTrap(dialogRef, mounted);
+
+  // Remember where the visitor was when the document opens and put them back
+  // there on close, so a quick look at a scan never costs a scroll back down
+  // the catalog.
+  const returnScrollRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (isOpen) {
+      if (returnScrollRef.current === null) returnScrollRef.current = window.scrollY;
+      return;
+    }
+    const restoreTo = returnScrollRef.current;
+    if (restoreTo !== null) {
+      returnScrollRef.current = null;
+      window.scrollTo({ top: restoreTo });
+    }
+  }, [isOpen]);
 
   // Real full text for Project Gutenberg volumes; generated archival
   // pages otherwise (or while the full text is still loading).
@@ -53,17 +72,56 @@ export function PdfDocumentReader({
   const totalPages = pages.length;
   const pdfUrl = book ? getBookPdfUrl(book) : '#';
 
-  // Reset page when book changes (deferred so the effect body never sets
+  // Load saved position once per book (deferred so the effect body never sets
   // state synchronously)
-  useEffect(() => {
-    const t = setTimeout(() => setCurrentPage(1), 0);
+  React.useEffect(() => {
+    if (book?.id && !hasRestoredPosition) {
+      const t = setTimeout(() => {
+        setCurrentPage(loadReadingPosition(book.id) || 1);
+        setHasRestoredPosition(true);
+      }, 0);
+      return () => clearTimeout(t);
+    }
+  }, [book?.id, hasRestoredPosition]);
+
+  // Reset on book change (deferred so the effect body never sets
+  // state synchronously)
+  React.useEffect(() => {
+    const t = setTimeout(() => setHasRestoredPosition(false), 0);
     return () => clearTimeout(t);
   }, [book?.id]);
 
+  // Save position on page change (debounced)
+  const saveTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+  React.useEffect(() => {
+    if (!book) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => saveReadingPosition(book.id, currentPage), 500);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [book, currentPage]);
+
+
+  // Reset page when book changes (render-phase, no useEffect needed)
+  if (book?.id !== prevBookId) {
+    setPrevBookId(book?.id);
+    setCurrentPage(1);
+    setHasRestoredPosition(false);
+  }
+
+  // In two-page mode the left page of a spread is always odd, so the last
+  // reachable cursor is the last odd page (an even book would otherwise land
+  // on a spread whose recto doesn't exist).
+  const lastSpreadStart = totalPages % 2 === 0 ? totalPages - 1 : totalPages;
+
   const handleNext = React.useCallback(() => {
-    const step = viewMode === 'double' ? 2 : 1;
-    setCurrentPage((p) => Math.min(totalPages, p + step));
-  }, [totalPages, viewMode]);
+    if (viewMode === 'double') {
+      setCurrentPage((p) => Math.min(lastSpreadStart, p + 2));
+    } else {
+      setCurrentPage((p) => Math.min(totalPages, p + 1));
+    }
+  }, [totalPages, lastSpreadStart, viewMode]);
 
   const handlePrev = React.useCallback(() => {
     const step = viewMode === 'double' ? 2 : 1;
@@ -118,6 +176,12 @@ export function PdfDocumentReader({
 
   const leftPage = pages[currentLeftPageNumber - 1];
   const rightPage = viewMode === 'double' ? pages[currentRightPageNumber - 1] : null;
+
+  // A full Gutenberg text is ~1,000+ pages; rendering every thumbnail would
+  // lock the main thread. Only the pages around the reader are listed.
+  const THUMB_WINDOW = 40;
+  const thumbsStart = Math.max(0, currentPage - THUMB_WINDOW);
+  const thumbsEnd = Math.min(pages.length, currentPage + THUMB_WINDOW);
 
   return (
     <div
@@ -278,7 +342,12 @@ export function PdfDocumentReader({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-3 space-y-3">
-              {pages.map((p) => {
+              {thumbsStart > 0 && (
+                <p className="text-[10px] font-mono text-neutral-500 text-center py-1">
+                  {thumbsStart} earlier {thumbsStart === 1 ? 'page' : 'pages'}
+                </p>
+              )}
+              {pages.slice(thumbsStart, thumbsEnd).map((p) => {
                 const isActive = viewMode === 'double'
                   ? p.pageNumber === currentLeftPageNumber || p.pageNumber === currentRightPageNumber
                   : p.pageNumber === currentPage;
@@ -306,6 +375,11 @@ export function PdfDocumentReader({
                   </button>
                 );
               })}
+              {thumbsEnd < pages.length && (
+                <p className="text-[10px] font-mono text-neutral-500 text-center py-1">
+                  {pages.length - thumbsEnd} later {pages.length - thumbsEnd === 1 ? 'page' : 'pages'}
+                </p>
+              )}
             </div>
           </aside>
         )}

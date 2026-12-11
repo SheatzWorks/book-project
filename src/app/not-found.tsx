@@ -1,29 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { BookOpen, ArrowLeft, Home } from 'lucide-react';
 
 export default function NotFound() {
-  const router = useRouter();
-  const [countdown, setCountdown] = useState(5);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          router.push('/');
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [router]);
-
   return (
     <main className="min-h-screen w-full bg-[#f7f2e7] text-[#2e261a] flex flex-col items-center justify-center p-6 relative overflow-hidden font-sans">
       {/* Background ambient lighting */}
@@ -44,8 +24,7 @@ export default function NotFound() {
             Volume Unindexed
           </h1>
           <p className="text-sm text-neutral-400 max-w-md mx-auto leading-relaxed">
-            The page or manuscript you requested could not be found. Redirecting you to the main collection in{' '}
-            <span className="font-mono text-amber-700 font-bold">{countdown}s</span>...
+            The page or manuscript you requested could not be found.
           </p>
         </div>
 
@@ -59,10 +38,10 @@ export default function NotFound() {
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs tracking-wide transition-all shadow-lg shadow-amber-500/20 active:scale-95 cursor-pointer"
           >
             <Home className="w-4 h-4" />
-            <span>Return to Storefront</span>
+            <span>Back to Library</span>
           </Link>
           <button
-            onClick={() => router.back()}
+            onClick={() => window.history.back()}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-neutral-900 hover:bg-neutral-800 text-neutral-200 border border-neutral-800 text-xs font-semibold transition-all active:scale-95 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />

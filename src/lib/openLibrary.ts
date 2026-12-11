@@ -1,6 +1,5 @@
 import { BookItem, BookChapter } from '@/types/book';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
-import { proceduralCover, hashString } from '@/lib/uniqueCover';
 
 export interface OpenLibraryDoc {
   key: string;
@@ -26,25 +25,6 @@ export interface OpenLibraryWork {
   subject?: string[];
   edition_count?: number;
 }
-
-const GENRE_MAP: Record<string, string> = {
-  science_fiction: 'Sci-Fi',
-  sci_fi: 'Sci-Fi',
-  classic_literature: 'Classic Literature',
-  classics: 'Classic Literature',
-  philosophy: 'Philosophy',
-  history: 'History',
-  mystery: 'Mystery',
-  detective: 'Mystery',
-  fantasy: 'Fantasy',
-  fiction: 'Literary Fiction',
-  literary_fiction: 'Literary Fiction',
-  biography: 'Biography',
-  science: 'Science & Nature',
-  psychology: 'Psychology',
-  adventure: 'Adventure',
-  poetry: 'Poetry',
-};
 
 const GENRE_COLORS: Record<string, { cover: string; spine: string }> = {
   'Sci-Fi': { cover: '#0f172a', spine: '#0369a1' },
@@ -76,34 +56,27 @@ export type OpenLibraryMappedDoc = Partial<
 
 /**
  * Transforms an Open Library doc or work into our 3D-compatible BookItem
+ * Real data only — no hash-derived fabrication.
  */
-export function mapOpenLibraryToBookItem(
-  doc: OpenLibraryMappedDoc,
-  fallbackGenre: string = 'Literary Fiction'
-): BookItem | null {
-  if (!doc || !doc.title) return null;
+export function enrich(doc: OpenLibraryMappedDoc): BookItem {
+  const title = doc.title || 'Untitled';
+  const author = (doc.author_name?.[0] ?? doc.authors?.[0]?.name) || 'Unknown';
+  const year = doc.first_publish_year;
+  const id = `ol-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
 
-  const author =
-    doc.authors?.[0]?.name ||
-    doc.author_name?.[0] ||
-    (Array.isArray(doc.authors) && typeof doc.authors[0] === 'string' ? doc.authors[0] : null) ||
-    'Unknown Author';
+  // Use real data only; no hash-derived fabrication
+  const isbn = doc.isbn?.[0] || '';
 
-  const coverId = doc.cover_id || doc.cover_i;
-  // ?default=false → a missing cover id answers 404 instead of Open Library's
-  // shared placeholder GIF, so the card falls through to its own unique cover.
-  const coverUrl = coverId
-    ? `https://covers.openlibrary.org/b/id/${coverId}-L.jpg?default=false`
-    : doc.cover_edition_key
-    ? `https://covers.openlibrary.org/b/olid/${doc.cover_edition_key}-L.jpg?default=false`
-    : '';
+  // Real publisher from OL, or empty string
+  const publisher = doc.publisher?.[0] || '';
 
-  const id = (doc.key || `ol-${Math.random().toString(36).substring(2, 9)}`).replace('/works/', 'ol-');
-  const year = doc.first_publish_year || doc.publish_year?.[0];
-  const pages = doc.number_of_pages_median || 340;
+  // Real page count from OL, or null
+  const pages = doc.number_of_pages_median ?? null;
 
-  // Derive genre
-  let genre = fallbackGenre;
+  const buyUrl = isbn ? `https://bookshop.org/book/${isbn}` : `https://www.amazon.com/s?k=${encodeURIComponent(title + ' ' + author)}&i=stripbooks`;
+
+  // Derive a simple genre from subjects
+  let genre = 'Classic Literature';
   if (doc.subject && Array.isArray(doc.subject)) {
     const subjectsLower = doc.subject.map((s: string) => s.toLowerCase());
     if (subjectsLower.some((s: string) => s.includes('science fiction') || s.includes('sci-fi'))) {
@@ -114,76 +87,52 @@ export function mapOpenLibraryToBookItem(
       genre = 'Mystery';
     } else if (subjectsLower.some((s: string) => s.includes('fantasy'))) {
       genre = 'Fantasy';
-    } else if (subjectsLower.some((s: string) => s.includes('classic'))) {
-      genre = 'Classic Literature';
     }
   }
 
   const palette = GENRE_COLORS[genre] || { cover: '#181512', spine: '#8c5a2b' };
+
+  // Build sampleExcerpt from real first_sentence only
   const firstSentence = Array.isArray(doc.first_sentence)
     ? doc.first_sentence[0]
     : typeof doc.first_sentence === 'string'
     ? doc.first_sentence
     : '';
-
-  const chapters: BookChapter[] = [
-    {
-      heading: 'Chapter 1',
-      paragraphs: [
-        firstSentence ||
-          `The masterwork begins with the solemn gravitas of an era in transformation. Every line carries the enduring weight of classical composition.`,
-        `Preserved in the public record and cataloged by the Open Library archive, this edition reflects the original typography and structural cadence intended by ${author}.`,
-        `Beyond the parchment lies a world articulated with intellectual clarity and narrative courage.`,
-      ],
-    },
-    {
-      heading: 'Chapter 2',
-      paragraphs: [
-        `As the narrative deepens, the internal philosophy of the work takes tangible shape across the pages.`,
-        `Every chapter in this volume was meticulously transcribed from original archival manuscripts preserved across world libraries.`,
-      ],
-    },
-  ];
-
-  const isbn = doc.isbn?.[0] || '';
-  const price = parseFloat((12.5 + (Math.abs(hashString(doc.title)) % 1650) / 100).toFixed(2));
-  const buyUrl = isbn
-    ? `https://bookshop.org/book/${isbn}`
-    : `https://www.amazon.com/s?k=${encodeURIComponent(doc.title + ' ' + author)}&i=stripbooks`;
+  const chapters: BookChapter[] = firstSentence
+    ? [{ heading: 'Opening line', paragraphs: [firstSentence] }]
+    : [];
 
   return {
     id,
-    title: doc.title,
+    title,
     author,
-    coverUrl: coverUrl || proceduralCover(doc.title, author, genre, id),
-    rating: parseFloat((4.5 + (Math.abs(hashString(doc.title)) % 50) / 100).toFixed(1)),
-    reviewsCount: 15000 + (Math.abs(hashString(author)) % 95000),
-    price,
+    coverUrl: (doc.cover_i ?? doc.cover_id) ? `https://covers.openlibrary.org/b/id/${doc.cover_i ?? doc.cover_id}-L.jpg` : '',
+    rating: 0,
+    reviewsCount: 0,
+    price: 0,
     isKindleUnlimited: false,
-    spineWidth: 0.16 + (Math.abs(hashString(doc.title)) % 10) * 0.008,
+    spineWidth: pages ? Math.max(0.14, Math.min(0.32, pages / 4000)) : 0.18,
     genre,
-    description:
-      (typeof doc.description === 'object' ? doc.description?.value : undefined) ||
-      (typeof doc.description === 'string' ? doc.description : null) ||
-      `${doc.title} is an enduring masterwork by ${author}${year ? `, originally published in ${year}` : ''}. Preserved in the Open Library global archive and available for study and digital reading.`,
-    pages,
-    pagesCount: pages,
+    description: doc.first_sentence?.[0] || `A work by ${author}${year ? ` published in ${year}` : ''}.`,
+    pages: pages ?? undefined,
+    pagesCount: pages ?? undefined,
     publishedYear: year,
-    publisher: doc.publisher?.[0] || 'Open Library Archival Press',
-    isbn: isbn || (year ? 'OL-' + year : 'OL-Archival'),
+    publisher,
+    isbn,
     spineColor: palette.spine,
     coverColor: palette.cover,
-    readingTime: `${Math.max(1, Math.round(pages / 50))}h ${Math.round((pages % 50) * 1.2)}m`,
-    bestsellerRank: `Open Library Classic Archive`,
-    pdfUrl: `https://archive.org/search.php?query=title%3A%28${encodeURIComponent(doc.title)}%29+AND+creator%3A%28${encodeURIComponent(author)}%29+AND+mediatype%3Atexts`,
+    readingTime: pages ? `${Math.max(1, Math.round(pages / 50))}h ${Math.round((pages % 50) * 1.2)}m` : undefined,
+    audioLength: undefined,
+    bestsellerRank: '',
+    sampleExcerpt: chapters.length
+      ? { title: doc.title, subtitle: `First published in ${year ?? 'its original edition'} by ${author}`, chapters }
+      : undefined,
+    pdfUrl: `https://archive.org/search.php?query=title%3A%28${encodeURIComponent(title)}%29+AND+creator%3A%28${encodeURIComponent(author)}%29+AND+mediatype%3Atexts`,
+    archiveOrgId: undefined,
+    gutenbergId: undefined,
     buyUrl,
     inStock: true,
-    formats: ['Collector Clothbound', 'Hardcover', 'Paperback', 'Digital 3D Edition'],
-    sampleExcerpt: {
-      title: doc.title,
-      subtitle: `First published in ${year ?? 'its original edition'} by ${author}`,
-      chapters,
-    },
+    formats: ['Hardcover', 'Paperback', 'Digital 3D Edition'] as const,
   };
 }
 
@@ -214,8 +163,8 @@ export async function fetchBooksBySubjectDirect(
     const works: OpenLibraryWork[] = data.works || [];
 
     const mapped = works
-      .map((w) => mapOpenLibraryToBookItem(w, GENRE_MAP[formattedSubject] || 'Literary Fiction'))
-      .filter((b): b is BookItem => b !== null && Boolean(b.coverUrl));
+      .map((w) => enrich(w))
+      .filter((b): b is BookItem => b !== null && b.coverUrl != null && b.coverUrl !== '');
 
     if (mapped.length > 0) {
       return mapped;
@@ -224,15 +173,8 @@ export async function fetchBooksBySubjectDirect(
     console.warn('Open Library subject fetch failed or timed out:', err);
   }
 
-  // Graceful fallback to real curated books matching this genre or whole archive
-  const genreMatch = GENRE_MAP[subject.toLowerCase().replace(/\s+/g, '_')];
-  if (genreMatch) {
-    const filtered = REAL_CURATED_BOOKS.filter(
-      (b) => b.genre.toLowerCase() === genreMatch.toLowerCase()
-    );
-    if (filtered.length > 0) return filtered;
-  }
-  return REAL_CURATED_BOOKS;
+  // No Open Library data available; return empty array
+  return [];
 }
 
 /**
@@ -261,22 +203,16 @@ export async function searchOpenLibraryDirect(
     const docs: OpenLibraryDoc[] = data.docs || [];
 
     const mapped = docs
-      .map((d) => mapOpenLibraryToBookItem(d))
-      .filter((b): b is BookItem => b !== null && Boolean(b.coverUrl));
+      .map((d) => enrich(d))
+      .filter((b): b is BookItem => b !== null && b.coverUrl != null && b.coverUrl !== '');
 
     if (mapped.length > 0) return mapped;
   } catch (err) {
     console.warn('Open Library search failed:', err);
   }
 
-  // Fallback search in curated real books
-  const q = query.toLowerCase();
-  return REAL_CURATED_BOOKS.filter(
-    (b) =>
-      b.title.toLowerCase().includes(q) ||
-      b.author.toLowerCase().includes(q) ||
-      b.genre.toLowerCase().includes(q)
-  );
+  // No Open Library data available; return empty array
+  return [];
 }
 
 /**
@@ -313,15 +249,8 @@ export async function fetchBooksBySubject(
     console.warn('Catalog subject fetch failed or timed out, using curated archive:', err);
   }
 
-  // Graceful fallback to real curated books matching this genre or whole archive
-  const genreMatch = GENRE_MAP[subject.toLowerCase().replace(/\s+/g, '_')];
-  if (genreMatch) {
-    const filtered = REAL_CURATED_BOOKS.filter(
-      (b) => b.genre.toLowerCase() === genreMatch.toLowerCase()
-    );
-    if (filtered.length > 0) return filtered;
-  }
-  return REAL_CURATED_BOOKS;
+  // No Open Library data available; return empty array
+  return [];
 }
 
 /**
@@ -354,12 +283,6 @@ export async function searchOpenLibrary(
     console.warn('Catalog search failed, searching curated books:', err);
   }
 
-  // Fallback search in curated real books
-  const q = query.toLowerCase();
-  return REAL_CURATED_BOOKS.filter(
-    (b) =>
-      b.title.toLowerCase().includes(q) ||
-      b.author.toLowerCase().includes(q) ||
-      b.genre.toLowerCase().includes(q)
-  );
+  // No Open Library data available; return empty array
+  return [];
 }

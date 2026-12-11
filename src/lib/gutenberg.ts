@@ -1,5 +1,6 @@
 import type { BookItem } from '@/types/book';
 import type { PageContent } from '@/components/books/textures';
+import { readCachedText, writeCachedText } from '@/lib/textStore';
 
 /**
  * Project Gutenberg helpers.
@@ -50,6 +51,8 @@ export function stripGutenbergBoilerplate(raw: string): string {
 
 const CHAPTER_HEADING =
   /^(?:chapter|part|book|section|canto|act|scene|letter|preface|introduction|conclusion|epilogue|prologue|foreword|afterword|appendix)\b\s*(?:[ivxlcdm]+|\d{1,3}|[a-z]{2,9})?[\s.]*$/i;
+const CHAPTER_TITLED_HEADING =
+  /^(?:chapter|part|book|section|canto|act|scene|letter)\s+(?:[ivxlcdm]+|\d{1,3})[.:\u2014\u2022-]\s*\S.{0,60}$/i;
 const ALL_CAPS_HEADING = /^[A-Z][A-Z\s.'"':;,\-]{2,70}$/;
 
 /**
@@ -57,7 +60,11 @@ const ALL_CAPS_HEADING = /^[A-Z][A-Z\s.'"':;,\-]{2,70}$/;
  * grouped to ~charsPerPage, with chapter/section headings promoted to the
  * page's running head.
  */
-export function paginateBookText(text: string, charsPerPage = 1800): PageContent[] {
+// ~360 characters is what one rendered 3D page holds at the large reading type
+// size (see createOpenPageTexture, which also shrinks its type to fit as a
+// safety net). Packing more text than that into a page used to clip the end of
+// it on the page texture.
+export function paginateBookText(text: string, charsPerPage = 360): PageContent[] {
   if (!text || !text.trim()) return [];
 
   const normalized = text
@@ -75,6 +82,8 @@ export function paginateBookText(text: string, charsPerPage = 1800): PageContent
 
   const pages: PageContent[] = [];
   let chapterHeading: string | undefined;
+  // The first page pushed after a heading is the chapter opening (drop cap).
+  let chapterStartPending = false;
   let buffer: string[] = [];
   let bufferLen = 0;
 
@@ -82,19 +91,22 @@ export function paginateBookText(text: string, charsPerPage = 1800): PageContent
     if (buffer.length === 0) return;
     pages.push({
       chapterHeading,
+      chapterStart: chapterStartPending,
       paragraphs: buffer.slice(),
       pageNumber: pages.length + 1,
       totalPages: 0,
     });
+    chapterStartPending = false;
     buffer = [];
     bufferLen = 0;
   };
 
   for (const p of paragraphs) {
-    const isHeading = p.length <= 80 && (CHAPTER_HEADING.test(p) || ALL_CAPS_HEADING.test(p));
+    const isHeading = p.length <= 80 && (CHAPTER_HEADING.test(p) || CHAPTER_TITLED_HEADING.test(p) || ALL_CAPS_HEADING.test(p));
     if (isHeading) {
       flush();
       chapterHeading = p;
+      chapterStartPending = true;
       continue;
     }
 
@@ -116,13 +128,39 @@ export function paginateBookText(text: string, charsPerPage = 1800): PageContent
   return pages.map((p) => ({ ...p, totalPages }));
 }
 
-/** Client fetch: full plain text of a Gutenberg book via our proxy route. */
+export interface BookChapter { heading: string; text: string; }
+export function splitChapters(text: string): BookChapter[] {
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\f/g, '\n\n')
+    .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const paragraphs = normalized.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+  const chapters: BookChapter[] = [];
+  let current: BookChapter = { heading: '', text: '' };
+  const push = () => { if (current.text.trim()) chapters.push({ heading: current.heading, text: current.text.trim() }); };
+  for (const p of paragraphs) {
+    const isHeading = p.length <= 80 && (CHAPTER_HEADING.test(p) || CHAPTER_TITLED_HEADING.test(p) || ALL_CAPS_HEADING.test(p));
+    if (isHeading) { push(); current = { heading: p, text: '' }; }
+    else { current.text += (current.text ? '\n\n' : '') + p; }
+  }
+  push();
+  return chapters.length > 0 ? chapters : [{ heading: '', text: normalized }];
+}
+
+/**
+ * Client fetch: full plain text of a Gutenberg book via our proxy route.
+ * Texts are kept in IndexedDB, so reopening a volume in a later session (or
+ * offline) doesn't download it again.
+ */
 export async function fetchGutenbergText(id: number): Promise<string | null> {
+  const cached = await readCachedText(id);
+  if (cached) return cached;
+
   try {
     const res = await fetch(`/api/gutenberg?id=${id}`);
     if (!res.ok) return null;
     const data: { text?: unknown } = await res.json();
-    return typeof data.text === 'string' && data.text.length > 0 ? data.text : null;
+    const text = typeof data.text === 'string' && data.text.length > 0 ? data.text : null;
+    if (text) void writeCachedText(id, text);
+    return text;
   } catch {
     return null;
   }

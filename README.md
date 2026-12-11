@@ -1,36 +1,33 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Bibliotheca 3D
 
-## Getting Started
+An offline-first digital library with a real-time 3D reading room, on-device AI summaries, and local TTS.
 
-First, run the development server:
+## Stack
 
-```bash
+Next.js (App Router) · React · React Three Fiber/three · GSAP · Tailwind v4 · wllama (llama.cpp wasm) · transformers.js (KittenTTS).
+
+## Data & models
+
+- Texts: Project Gutenberg (public domain). Metadata/covers: Open Library. Catalog: Gutendex snapshot.
+- Summarizer: Falconsai T5-small (39 MB, default). Switch `ACTIVE_MODEL` in `src/lib/ai/summarizerCore.ts` to `'smollm2'` for SmolLM2-135M (105 MB). Extractive fallback needs no download.
+- TTS: KittenTTS nano (ONNX, ~24 MB), English.
+
+## Privacy
+
+Inference, your shelf, and reading positions stay on-device (IndexedDB/localStorage). Search queries go to Open Library; full texts are fetched from Gutenberg via `/api/gutenberg`. No analytics.
+
+## Develop
+
+```
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run build
+npm test
+npm run lint
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Eval (dev only): `/eval`
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## License & attribution
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+MIT — see LICENSE. Data/model credits — see ATTRIBUTIONS.md.

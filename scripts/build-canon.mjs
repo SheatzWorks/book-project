@@ -18,14 +18,14 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Genre buckets matching the storefront's category tabs (order matters). */
 const GENRE_RULES = [
-  [/science fiction|sci-?fi|space opera|dystopi|utopi|astronaut|space travel|future war/i, 'Sci-Fi'],
-  [/fantasy|fairy|magic|myth|legend|folklore|occult|supernatural|ghost/i, 'Fantasy'],
-  [/mystery|detective|crime|murder|sherlock|thief|whodunit|clue/i, 'Mystery'],
-  [/philosoph|ethic|metaphysic|logic|religion|theolog|bible|gospel|christ|sermon|devotional/i, 'Philosophy'],
-  [/histor|war|revolution|biograph|memoir|ancient|medieval|archaeolog/i, 'History'],
-  [/psycholog|psychiatr|hypnosis|mental hygiene/i, 'Psychology'],
-  [/adventure|travel|voyage|naval|pirate|exploration|mountaineer|shipwreck/i, 'Adventure'],
-  [/poetry|poem|sonnet|verse|essay|epistolary|letters/i, 'Literary Fiction'],
+  ['Mystery', /\b(detective|mystery|crime|sherlock|police|murder)\b/i],
+  ['Sci-Fi', /\b(science fiction|space|dystopia|cyberpunk|time travel)\b/i],
+  ['Fantasy', /\b(fantasy|magic|dragon|fairy|myth|legend)\b/i],
+  ['Psychology', /\b(psycholog|mental|behavior|habit)\b/i],
+  ['Philosophy', /\b(philosoph|ethic|metaphysic|logic|religion|theolog)\b/i],
+  ['History', /\b(history|historical|war|revolution|biograph|memoir)\b/i],
+  ['Adventure', /\b(adventure|sea|voyage|travel|explor)\b/i],
+  ['Literary Fiction', /\b(poetry|poems|verse|letters|essays)\b/i],
 ];
 
 function deriveGenre(entry) {
@@ -34,7 +34,7 @@ function deriveGenre(entry) {
     ...(entry.bookshelves || []),
     ...(entry.categories || []),
   ].join(' · ');
-  for (const [re, genre] of GENRE_RULES) {
+  for (const [genre, re] of GENRE_RULES) {
     if (re.test(hay)) return genre;
   }
   return 'Classic Literature';

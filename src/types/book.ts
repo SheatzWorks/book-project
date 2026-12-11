@@ -56,7 +56,11 @@ export interface BookShowcaseCarouselProps {
   cameraFov?: number;
   enableKeyboardNav?: boolean;
   onBookSelect?: (book: BookItem) => void;
-  /** "Read 3D" request — selects this book in the ring when it is present. */
-  openBookRequest?: { book: BookItem; nonce: number } | null;
+  /**
+   * "Read 3D" request — selects this book in the ring when it is present.
+   * `page` (0-based) comes from a shared link and is applied once the text is
+   * paginated.
+   */
+  openBookRequest?: { book: BookItem; nonce: number; page?: number } | null;
   className?: string;
 }

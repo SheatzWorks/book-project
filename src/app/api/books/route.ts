@@ -1,14 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchBooksBySubjectDirect, searchOpenLibraryDirect } from '@/lib/openLibrary';
-import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
 import { findCanonMatch } from '@/lib/gutenbergCanon';
 import type { BookItem } from '@/types/book';
 
-/**
- * Attaches a full public-domain Gutenberg text to any Open Library result the
- * local canon knows (exact author surname + overlapping title). This is what
- * turns a metadata-only search hit into a genuinely readable book.
- */
 function withCanonText(book: BookItem): BookItem {
   if (book.gutenbergId) return book;
   const match = findCanonMatch(book.title, book.author, book.publishedYear);
@@ -43,15 +37,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ books: enrich(results), total: results.length, offset, limit });
     }
 
-    const start = offset;
-    const paginatedCurated = REAL_CURATED_BOOKS.slice(start, start + limit);
-    return NextResponse.json({
-      books: paginatedCurated.length > 0 ? paginatedCurated : REAL_CURATED_BOOKS,
-      total: REAL_CURATED_BOOKS.length,
-    });
+    return NextResponse.json({ books: [], total: 0, offset, limit });
   } catch (err) {
     console.error('API /api/books error:', err);
     const message = err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ books: REAL_CURATED_BOOKS, total: REAL_CURATED_BOOKS.length, error: message });
+    return NextResponse.json({ books: [], total: 0, error: message });
   }
 }

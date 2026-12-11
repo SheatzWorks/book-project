@@ -16,6 +16,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
+import { saveReadingPosition } from '@/lib/readingProgress';
 
 interface InstantSampleReaderProps {
   book: BookItem | null;
@@ -45,6 +46,17 @@ export function InstantSampleReader({
   const [fontFamily, setFontFamily] = useState<FontFamily>('serif');
   const [isBookmarked, setIsBookmarked] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
+
+  // Save position on page change (debounced)
+  const saveTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+  React.useEffect(() => {
+    if (!book) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => saveReadingPosition(book.id, currentPage), 500);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [book, currentPage]);
 
   // Mount/exit lifecycle: stays mounted through the exit animation, locks
   // background scroll, and keeps Tab focus inside the reader.
@@ -238,7 +250,7 @@ export function InstantSampleReader({
                 <button
                   key={t}
                   onClick={() => setTheme(t)}
-                  className={`w-6 h-6 sm:w-7 sm:h-7 rounded-md text-[10px] sm:text-xs font-bold uppercase flex items-center justify-center transition-all cursor-pointer ${
+                  className={`w-9 h-9 sm:w-9 sm:h-9 rounded-md text-[10px] sm:text-xs font-bold uppercase flex items-center justify-center transition-all cursor-pointer ${
                     theme === t
                       ? `${currentTheme.accent} shadow-sm scale-105`
                       : 'opacity-60 hover:opacity-100'

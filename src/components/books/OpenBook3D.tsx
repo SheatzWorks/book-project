@@ -9,26 +9,76 @@ import {
   createPageEdgeTexture,
   createSpineTexture,
   createFallbackCoverTexture,
+  getCachedCoverTexture,
+  loadCoverTexture,
 } from './textures';
 import { playPageFlipSound } from './sound';
 
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
+import { loadReadingPosition, saveReadingPosition } from '@/lib/readingProgress';
 
 interface OpenBook3DProps {
   book: BookItem;
   onClose: () => void;
   soundEnabled?: boolean;
+  /** Narrow stage: show one full page instead of a two-page spread. */
+  singlePage?: boolean;
   onSpreadChange?: (spreadIndex: number, totalSpreads: number) => void;
   /** External spread navigation from the HUD (Next/Prev Spread buttons). */
   spreadNav?: { dir: number; nonce: number } | null;
+  /** Absolute jump from the HUD contents list / progress scrubber. */
+  gotoPage?: { page: number; nonce: number } | null;
+  /** Reports where each chapter starts so the HUD can list them. */
+  onChaptersChange?: (chapters: { title: string; page: number }[]) => void;
+}
+
+/** Physical page dimensions of the 3D volume (shared with the camera framing). */
+export const BOOK_PAGE_WIDTH = 1.5;
+export const BOOK_PAGE_HEIGHT = 2.2;
+/** Distance from the stage origin to the reading stand. */
+export const READING_BOOK_Z = 0.55;
+
+/**
+ * Stage width (canvas CSS px) below which the reader shows one page at a time.
+ * Fitting a spread onto a phone squeezes the type to ~8px, so the reader fills
+ * the screen with a single page there. Wider stages keep the spread.
+ */
+export const SINGLE_PAGE_MAX_WIDTH = 460;
+
+/**
+ * Camera placement that fits the pages on any canvas size, leaving room for the
+ * floating reading HUD above and below them. A spread is framed on wide
+ * stages; a single recto page is framed (and centred) on narrow ones.
+ */
+export function readingCameraPlacement(
+  width: number,
+  height: number,
+  fovDeg: number,
+  singlePage = false
+): { x: number; y: number; z: number } {
+  const aspect = height > 0 ? width / height : 1;
+  const vFov = (fovDeg * Math.PI) / 180;
+  const framedWidth = singlePage ? BOOK_PAGE_WIDTH : BOOK_PAGE_WIDTH * 2;
+  // Keep ~14% of the viewport free at top and bottom for the HUD bars. A single
+  // page can use more of the stage: there is no facing page to keep in frame.
+  const usableHeight = singlePage ? 0.84 : 0.72;
+  const distForHeight = BOOK_PAGE_HEIGHT / 2 / (Math.tan(vFov / 2) * usableHeight);
+  const distForWidth = framedWidth / 2 / (Math.tan(vFov / 2) * aspect * 0.96);
+  const z = Math.min(12, Math.max(2.4, Math.max(distForHeight, distForWidth) + READING_BOOK_Z));
+  // Slide the camera onto the right-hand page (the one being read) so it sits
+  // centred, with the page already read peeking in on the left.
+  return { x: singlePage ? BOOK_PAGE_WIDTH / 2 : 0, y: 0.02, z };
 }
 
 export function OpenBook3D({
   book,
   onClose,
   soundEnabled = true,
+  singlePage = false,
   onSpreadChange,
   spreadNav,
+  gotoPage,
+  onChaptersChange,
 }: OpenBook3DProps) {
   const groupRef = useRef<THREE.Group>(null);
   const frontCoverHingeRef = useRef<THREE.Group>(null);
@@ -36,50 +86,41 @@ export function OpenBook3D({
   const [coverTexture, setCoverTexture] = useState<THREE.Texture | null>(null);
 
   // Dimensions
-  const pageWidth = 1.5;
-  const pageHeight = 2.2;
+  const pageWidth = BOOK_PAGE_WIDTH;
+  const pageHeight = BOOK_PAGE_HEIGHT;
   const bookThickness = 0.14;
   const coverThickness = 0.024;
 
-  // Load cover texture safely. Only raw-loaded covers are disposed here —
-  // procedural fallbacks live in the shared texture cache and must outlive
-  // this component. (Also fixes a leak of in-flight/unmounted loads.)
-  const loadedCoverRef = useRef<THREE.Texture | null>(null);
+  // Cover art comes from the same session cache the carousel fills, so opening
+  // a volume in the reader reuses its already-uploaded texture (no reload, no
+  // blank board while it downloads). Cached textures are never disposed here.
   useEffect(() => {
     let isMounted = true;
-    if (book.coverUrl) {
-      const loader = new THREE.TextureLoader();
-      loader.setCrossOrigin('anonymous');
-      loader.load(
-        book.coverUrl,
-        (tex) => {
-          if (!isMounted) {
-            tex.dispose();
-            return;
-          }
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.generateMipmaps = true;
-          loadedCoverRef.current?.dispose();
-          loadedCoverRef.current = tex;
-          setCoverTexture(tex);
-        },
-        undefined,
-        () => {
-          if (!isMounted) return;
-          setCoverTexture(createFallbackCoverTexture(book));
-        }
-      );
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const apply = (tex: THREE.Texture) => {
+      setCoverTexture(tex);
+    };
+
+    const cached = getCachedCoverTexture(book.coverUrl);
+    if (cached) {
+      timer = setTimeout(() => {
+        if (isMounted) apply(cached);
+      }, 0);
+    } else if (book.coverUrl) {
+      loadCoverTexture(book.coverUrl).then((tex) => {
+        if (!isMounted) return;
+        apply(tex ?? createFallbackCoverTexture(book));
+      });
     } else {
-      const fallback = createFallbackCoverTexture(book);
-      // Defer the state write so the render stays sync-clean.
-      setTimeout(() => {
-        if (isMounted) setCoverTexture(fallback);
+      timer = setTimeout(() => {
+        if (isMounted) apply(createFallbackCoverTexture(book));
       }, 0);
     }
+
     return () => {
       isMounted = false;
-      loadedCoverRef.current?.dispose();
-      loadedCoverRef.current = null;
+      if (timer) clearTimeout(timer);
     };
   }, [book]);
 
@@ -87,8 +128,12 @@ export function OpenBook3D({
   // pages otherwise (or while the full text is still loading).
   const { pages: bookPages } = useGutenbergPages(book);
 
-  // Current page spread (0 = pages 1 & 2, 2 = pages 3 & 4, etc.)
-  const [currentSpreadIndex, setCurrentSpreadIndex] = useState(0);
+  // Current page spread (0 = pages 1 & 2, 2 = pages 3 & 4, etc.). Initialised
+  // from the saved bookmark so reopening a volume resumes where it was left —
+  // the reader is keyed per book, so this runs once per opened volume.
+  const [currentSpreadIndex, setCurrentSpreadIndex] = useState(() =>
+    typeof window === 'undefined' ? 0 : loadReadingPosition(book.id)
+  );
 
   // Animation states
   const [isOpen, setIsOpen] = useState(false);
@@ -96,25 +141,56 @@ export function OpenBook3D({
   const [flipDirection, setFlipDirection] = useState<'forward' | 'backward'>('forward');
   const flipProgressRef = useRef(0);
 
-  // Notify parent of spread index change
-  useEffect(() => {
-    onSpreadChange?.(currentSpreadIndex, Math.max(1, Math.ceil(bookPages.length / 2)));
-  }, [currentSpreadIndex, bookPages.length, onSpreadChange]);
+  // Reading cursor: each spread advances two pages. The cursor is clamped at
+  // render time (never in an effect) so a shrinking text can't leave it
+  // pointing past the end of the book.
+  const pageStep = singlePage ? 1 : 2;
+  const lastCursor = Math.max(0, bookPages.length - pageStep);
+  const cursor = Math.min(currentSpreadIndex, lastCursor);
 
-  // Start opening animation upon mount
+  // Notify parent of the cursor and the exact page count (the HUD derives the
+  // spread numbering and the end-of-book state from those).
+  useEffect(() => {
+    onSpreadChange?.(cursor, Math.max(1, bookPages.length));
+  }, [cursor, bookPages.length, onSpreadChange]);
+
+  // Persist the page being read; page 1 clears the bookmark. Skipped while the
+  // full text is still loading — a one-page placeholder would otherwise erase
+  // the saved bookmark before the real pages arrive.
+  const persistedCursorRef = useRef(currentSpreadIndex);
+  useEffect(() => {
+    if (cursor === persistedCursorRef.current || bookPages.length < 2) return;
+    persistedCursorRef.current = cursor;
+    saveReadingPosition(book.id, cursor);
+  }, [book.id, cursor, bookPages.length]);
+
+  // Start opening animation once on mount — toggling the sound must not
+  // replay the cover opening (it used to depend on `soundEnabled`).
+  const soundRef = useRef(soundEnabled);
+  useEffect(() => {
+    soundRef.current = soundEnabled;
+  }, [soundEnabled]);
   useEffect(() => {
     const timer = setTimeout(() => {
       setIsOpen(true);
-      playPageFlipSound(soundEnabled);
+      playPageFlipSound(soundRef.current);
     }, 150);
     return () => clearTimeout(timer);
-  }, [soundEnabled]);
+  }, []);
 
-  // Textures for stationary spreads. The right page can be missing while the
-  // full text is still loading (single loading page) — fall back to the left
-  // page's data rather than handing undefined into the texture generator.
-  const leftPageData = bookPages[currentSpreadIndex] || bookPages[0];
-  const rightPageData = bookPages[currentSpreadIndex + 1] || bookPages[1] || leftPageData;
+  // Textures for the stationary pages. While the full text is loading (or on
+  // the final odd page) a neighbour is missing — fall back instead of handing
+  // undefined into the texture generator.
+  const lastPageIndex = Math.max(0, bookPages.length - 1);
+  // Spread: 1|2, 3|4 … — the recto sits one page ahead of the cursor.
+  // Single page: the cursor IS the page on the stand, and the page already read
+  // rests on the left leaf (blank on the very first page).
+  const leftIndex = singlePage ? cursor - 1 : cursor;
+  const rightIndex = singlePage ? cursor : cursor + 1;
+  const leftPageData = singlePage
+    ? bookPages[leftIndex]
+    : bookPages[leftIndex] || bookPages[0];
+  const rightPageData = bookPages[rightIndex] || bookPages[lastPageIndex] || leftPageData;
 
   const leftPageTexture = useMemo(
     () => createOpenPageTexture(book, leftPageData, true),
@@ -125,18 +201,19 @@ export function OpenBook3D({
     [book, rightPageData]
   );
 
-  // Textures for flipping page
+  // Textures for the page being turned. Forward: the recto page lifts away to
+  // reveal the next one. Backward: the previously passed page swings back in.
   const flipFrontData = useMemo(() => {
     return flipDirection === 'forward'
       ? rightPageData
-      : bookPages[currentSpreadIndex - 1] || bookPages[0];
-  }, [flipDirection, rightPageData, bookPages, currentSpreadIndex]);
+      : bookPages[rightIndex - pageStep] || bookPages[0];
+  }, [flipDirection, rightPageData, bookPages, rightIndex, pageStep]);
 
   const flipBackData = useMemo(() => {
     return flipDirection === 'forward'
-      ? bookPages[currentSpreadIndex + 2] || bookPages[0]
-      : leftPageData;
-  }, [flipDirection, bookPages, currentSpreadIndex, leftPageData]);
+      ? bookPages[rightIndex + pageStep] || bookPages[lastPageIndex] || rightPageData
+      : rightPageData;
+  }, [flipDirection, bookPages, rightIndex, pageStep, lastPageIndex, rightPageData]);
 
   const flipFrontTexture = useMemo(
     () => createOpenPageTexture(book, flipFrontData, false),
@@ -153,10 +230,9 @@ export function OpenBook3D({
     if (bookPages.length === 0) return;
     const warm = () => {
       const targets = [
-        currentSpreadIndex - 2,
-        currentSpreadIndex - 1,
-        currentSpreadIndex + 2,
-        currentSpreadIndex + 3,
+        cursor - pageStep,
+        cursor + pageStep,
+        cursor + pageStep * 2,
       ];
       for (const i of targets) {
         if (i < 0 || i >= bookPages.length) continue;
@@ -165,7 +241,7 @@ export function OpenBook3D({
     };
     const id = window.setTimeout(warm, 300);
     return () => window.clearTimeout(id);
-  }, [book, bookPages, currentSpreadIndex]);
+  }, [book, bookPages, cursor, pageStep]);
 
   // Base materials
   const pageEdgeTexture = useMemo(() => createPageEdgeTexture(), []);
@@ -222,7 +298,8 @@ export function OpenBook3D({
 
   // Turn page actions
   const handleNextPage = () => {
-    if (isFlipping || currentSpreadIndex >= bookPages.length - 2) return;
+    if (isFlipping || cursor >= lastCursor) return;
+    setCurrentSpreadIndex(cursor);
     setFlipDirection('forward');
     setIsFlipping(true);
     flipProgressRef.current = 0;
@@ -230,7 +307,8 @@ export function OpenBook3D({
   };
 
   const handlePrevPage = () => {
-    if (isFlipping || currentSpreadIndex <= 0) return;
+    if (isFlipping || cursor <= 0) return;
+    setCurrentSpreadIndex(cursor);
     setFlipDirection('backward');
     setIsFlipping(true);
     flipProgressRef.current = 1;
@@ -244,11 +322,47 @@ export function OpenBook3D({
   useEffect(() => {
     navActionsRef.current = { next: handleNextPage, prev: handlePrevPage };
   });
+  // A stale signal from a previous reading session must not flip a page the
+  // moment the book is reopened, so each nonce is consumed exactly once.
+  const lastNavNonceRef = useRef<number | null>(null);
   useEffect(() => {
     if (!spreadNav) return;
+    if (lastNavNonceRef.current === spreadNav.nonce) return;
+    lastNavNonceRef.current = spreadNav.nonce;
     if (spreadNav.dir > 0) navActionsRef.current.next();
     else navActionsRef.current.prev();
   }, [spreadNav]);
+
+  // Absolute jump (contents list / progress scrubber / shared link). A spread
+  // always starts on a left-hand page, so the target is aligned to the current
+  // step. A page from a link often arrives while the text is still downloading
+  // (one placeholder page — every jump would clamp to page 1), so it is kept
+  // pending and applied the moment the real pages exist.
+  const lastGotoNonceRef = useRef<number | null>(null);
+  const pendingGotoRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (gotoPage && lastGotoNonceRef.current !== gotoPage.nonce) {
+      lastGotoNonceRef.current = gotoPage.nonce;
+      pendingGotoRef.current = gotoPage.page;
+    }
+    const target = pendingGotoRef.current;
+    if (target === null || bookPages.length < 2) return;
+    pendingGotoRef.current = null;
+    const aligned = pageStep === 1 ? target : Math.floor(target / 2) * 2;
+    setCurrentSpreadIndex(Math.min(lastCursor, Math.max(0, aligned)));
+  }, [gotoPage, bookPages.length, lastCursor, pageStep]);
+
+  // Chapter starts for the HUD contents list (consecutive duplicates dropped).
+  useEffect(() => {
+    const chapters: { title: string; page: number }[] = [];
+    for (let i = 0; i < bookPages.length && chapters.length < 300; i++) {
+      const heading = bookPages[i]?.chapterHeading;
+      if (!heading) continue;
+      if (chapters.length > 0 && chapters[chapters.length - 1].title === heading) continue;
+      chapters.push({ title: heading, page: i });
+    }
+    onChaptersChange?.(chapters);
+  }, [bookPages, onChaptersChange]);
 
   // Keyboard navigation for turning physical 3D book pages. Turn handlers
   // live in navActionsRef (mirrored every render above), so this listener
@@ -274,14 +388,16 @@ export function OpenBook3D({
   useFrame((state, delta) => {
     const smoothFactor = Math.min(delta * 7, 0.25);
 
-    // 1. Cover Hinge opening animation (0 to -168 degrees)
+    // 1. Front board opening: it swings a full 180° AND drops to the far side
+    //    of the book block, exactly like a hardcover opened flat on a desk.
+    //    Stopping short of 180° left the board hovering in front of the verso
+    //    page, so the left page appeared blank (the cover's endpaper).
     if (frontCoverHingeRef.current) {
-      const targetCoverAngle = isOpen ? -Math.PI * 0.94 : 0;
-      frontCoverHingeRef.current.rotation.y = THREE.MathUtils.lerp(
-        frontCoverHingeRef.current.rotation.y,
-        targetCoverAngle,
-        smoothFactor
-      );
+      const hinge = frontCoverHingeRef.current;
+      const targetCoverAngle = isOpen ? -Math.PI : 0;
+      const targetHingeZ = isOpen ? -bookThickness / 2 - coverThickness : bookThickness / 2;
+      hinge.rotation.y = THREE.MathUtils.lerp(hinge.rotation.y, targetCoverAngle, smoothFactor);
+      hinge.position.z = THREE.MathUtils.lerp(hinge.position.z, targetHingeZ, smoothFactor);
     }
 
     // 2. 3D Page Flip Physics
@@ -293,14 +409,14 @@ export function OpenBook3D({
         if (flipProgressRef.current >= 1) {
           flipProgressRef.current = 1;
           setIsFlipping(false);
-          setCurrentSpreadIndex((prev) => Math.min(bookPages.length - 2, prev + 2));
+          setCurrentSpreadIndex(Math.min(lastCursor, cursor + pageStep));
         }
       } else {
         flipProgressRef.current -= flipSpeed;
         if (flipProgressRef.current <= 0) {
           flipProgressRef.current = 0;
           setIsFlipping(false);
-          setCurrentSpreadIndex((prev) => Math.max(0, prev - 2));
+          setCurrentSpreadIndex(Math.max(0, cursor - pageStep));
         }
       }
 
@@ -377,6 +493,9 @@ export function OpenBook3D({
           material={materials.leftStackMaterials}
           onClick={(e) => {
             e.stopPropagation();
+            // A swipe across the page still ends in a click — ignore drags so
+            // one gesture doesn't turn two leaves.
+            if (e.delta > 12) return;
             handlePrevPage();
           }}
           onPointerOver={() => {
@@ -398,6 +517,7 @@ export function OpenBook3D({
           material={materials.rightStackMaterials}
           onClick={(e) => {
             e.stopPropagation();
+            if (e.delta > 12) return;
             handleNextPage();
           }}
           onPointerOver={() => {

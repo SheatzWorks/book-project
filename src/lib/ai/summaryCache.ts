@@ -5,17 +5,14 @@
  * entries are dropped when the map grows past a sensible cap. Every operation
  * degrades to a no-op when storage is unavailable.
  */
-import type { SummarySource } from './summaryPrompt';
 
 export interface CachedSummary {
   text: string;
   createdAt: number;
-  source: SummarySource;
 }
 
-// v2: summaries written by the previous extractor are not regenerated
-// automatically, so the key was bumped when the summarizer model changed.
-const STORAGE_KEY = 'bibliotheca:ai-summaries:v2';
+// v4: full-text only path, no source tracking
+const STORAGE_KEY = 'bibliotheca:ai-summaries:v4';
 const MAX_ENTRIES = 150;
 
 type SummaryMap = Record<string, CachedSummary>;
@@ -61,16 +58,12 @@ export function readSummary(bookId: string): CachedSummary | null {
   return entry;
 }
 
-export function writeSummary(
-  bookId: string,
-  text: string,
-  source: SummarySource
-): void {
+export function writeSummary(bookId: string, text: string): void {
   const trimmed = text.trim();
   if (!trimmed) return;
 
   const map = readAll();
-  map[bookId] = { text: trimmed, createdAt: Date.now(), source };
+  map[bookId] = { text: trimmed, createdAt: Date.now() };
 
   const ids = Object.keys(map);
   if (ids.length > MAX_ENTRIES) {

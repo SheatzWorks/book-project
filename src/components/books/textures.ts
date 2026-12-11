@@ -27,6 +27,85 @@ function setPageTexture(key: string, texture: THREE.CanvasTexture): THREE.Canvas
   return texture;
 }
 
+/**
+ * Shared cover textures.
+ *
+ * The carousel mounts/unmounts volumes as they enter and leave the ring, so a
+ * per-instance loader re-downloaded and re-uploaded the same JPEG every time a
+ * book rotated back in — the hitch and the cover "pop-in" during transitions.
+ * Textures are cached per URL for the session and shared by the carousel and
+ * the 3D reader.
+ */
+const coverTextureCache = new Map<string, THREE.Texture>();
+const coverTextureRequests = new Map<string, Promise<THREE.Texture | null>>();
+
+export function getCachedCoverTexture(url: string | undefined | null): THREE.Texture | null {
+  if (!url) return null;
+  return coverTextureCache.get(url) ?? null;
+}
+
+/**
+ * WebGL textures need CORS, and gutenberg.org serves cover images without the
+ * ACAO header — loading those directly always failed, so every Gutenberg
+ * volume fell back to its procedural cover. Route them through our same-origin
+ * proxy instead.
+ */
+export function textureSafeCoverUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname === 'gutenberg.org' || parsed.hostname.endsWith('.gutenberg.org')) {
+      const match = parsed.pathname.match(/\/epub\/(\d+)\//) || parsed.pathname.match(/\/files\/(\d+)\//);
+      if (match) return `/api/cover?id=${match[1]}`;
+    }
+  } catch {
+    // Relative URLs (already proxied) and malformed URLs pass through.
+  }
+  return url;
+}
+
+/** Loads a cover once per URL; resolves to null when the image can't be used. */
+export function loadCoverTexture(url: string): Promise<THREE.Texture | null> {
+  const cached = coverTextureCache.get(url);
+  if (cached) return Promise.resolve(cached);
+  const pending = coverTextureRequests.get(url);
+  if (pending) return pending;
+  if (typeof window === 'undefined') return Promise.resolve(null);
+
+  const fetchUrl = textureSafeCoverUrl(url);
+
+  const request = new Promise<THREE.Texture | null>((resolve) => {
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    loader.load(
+      fetchUrl,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        coverTextureCache.set(url, tex);
+        coverTextureRequests.delete(url);
+        resolve(tex);
+      },
+      undefined,
+      () => {
+        coverTextureRequests.delete(url);
+        resolve(null);
+      }
+    );
+  });
+
+  coverTextureRequests.set(url, request);
+  return request;
+}
+
+/** Warms the cache for a volume about to rotate into view. */
+export function preloadCoverTexture(book: BookItem | null | undefined): void {
+  const url = book?.coverUrl;
+  if (!url) return;
+  if (coverTextureCache.has(url) || coverTextureRequests.has(url)) return;
+  void loadCoverTexture(url);
+}
+
 function createSSRFallbackTexture(): THREE.CanvasTexture {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     // In server environment, return a minimal texture without referencing document
@@ -206,55 +285,57 @@ export function createBackCoverTexture(book: BookItem): THREE.CanvasTexture {
     ctx.lineWidth = 2;
     ctx.strokeRect(30, 30, 540, 840);
 
-    // Praise quote or description
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'italic 20px Georgia, serif';
+    // Real description (truncated) with source credit
+    const desc = (book.description || 'A work of enduring literary significance.').slice(0, 180);
+
+    ctx.fillStyle = '#e9dcc4';
+    ctx.font = 'italic 26px Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('"An absolute triumph of imagination."', 300, 140);
+    wrapText(ctx, desc, 60, 250, 470, 34);
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '14px sans-serif';
-    ctx.fillText('- The New York Times Book Review', 300, 175);
+    ctx.fillStyle = '#d9b878';
+    ctx.font = '20px Georgia, serif';
+    ctx.fillText(book.gutenbergId ? 'Source: Project Gutenberg' : 'Source: Open Library', 60, 760);
 
-    // Short summary lines
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '15px sans-serif';
-    ctx.textAlign = 'left';
-    const lines = [
-      (book.description ? book.description.slice(0, 80) : 'A seminal work of contemporary fiction') + '...',
-      'Featuring groundbreaking storytelling, gripping characters,',
-      'and insights that redefine the genre for modern readers.',
-    ];
-    lines.forEach((line, i) => {
-      ctx.fillText(line, 60, 260 + i * 28);
-    });
-
-    // Barcode block at bottom right
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(360, 720, 180, 110);
-    ctx.fillStyle = '#000000';
-    for (let x = 375; x < 525; x += 4) {
-      if (Math.random() > 0.3) {
-        const barW = Math.random() > 0.6 ? 3 : 1.5;
-        ctx.fillRect(x, 735, barW, 65);
-      }
+    // ISBN if available
+    if (book.isbn) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '13px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`ISBN: ${book.isbn}`, 60, 770);
     }
-    ctx.font = '11px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('978-0-123456-78-9', 450, 818);
 
     // Genre tag
     ctx.fillStyle = '#64748b';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`CATEGORY: ${book.genre.toUpperCase()}`, 60, 770);
-    ctx.fillText('FULL TEXT EDITION', 60, 792);
+    ctx.fillText(`CATEGORY: ${book.genre.toUpperCase()}`, 60, 800);
+    ctx.fillText('FULL TEXT EDITION', 60, 824);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   textureCache.set(cacheKey, texture);
   return texture;
+}
+
+// Helper to wrap text to canvas
+function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number) {
+  const words = text.split(' ');
+  let line = '';
+  for (let n = 0; n < words.length; n++) {
+    const testLine = line + words[n] + ' ';
+    const metrics = ctx.measureText(testLine);
+    const testWidth = metrics.width;
+    if (testWidth > maxWidth && n > 0) {
+      ctx.fillText(line, x, y);
+      line = words[n] + ' ';
+      y += lineHeight;
+    } else {
+      line = testLine;
+    }
+  }
+  ctx.fillText(line, x, y);
 }
 
 /**
@@ -331,6 +412,8 @@ export function createFallbackCoverTexture(book: BookItem): THREE.CanvasTexture 
 
 export interface PageContent {
   chapterHeading?: string;
+  /** True on the first page of a chapter (where the drop cap belongs). */
+  chapterStart?: boolean;
   paragraphs: string[];
   pageNumber: number;
   totalPages: number;
@@ -356,7 +439,14 @@ export function createOpenPageTexture(
       pageNumber: 1,
       totalPages: 1,
     };
-  const cacheKey = `open-page-${book.id}-${safePage.pageNumber}-${isLeftPage ? 'L' : 'R'}`;
+  // The page number alone is not a stable identity: while a Gutenberg volume
+  // loads, page 1 is the "Fetching…" placeholder and page 1 afterwards is the
+  // real text. Keying on a content signature keeps the placeholder from being
+  // served for the rest of the session.
+  const contentSignature = `${safePage.paragraphs.length}:${hashString(
+    `${safePage.chapterHeading ?? ''}|${safePage.paragraphs[0] ?? ''}|${safePage.paragraphs[safePage.paragraphs.length - 1] ?? ''}`
+  )}`;
+  const cacheKey = `open-page-${book.id}-${safePage.pageNumber}-${isLeftPage ? 'L' : 'R'}-${contentSignature}`;
   if (textureCache.has(cacheKey)) {
     return textureCache.get(cacheKey)!;
   }
@@ -464,44 +554,159 @@ export function createOpenPageTexture(
     }
 
     // 6. Paragraph Typography with Word Wrapping (High Contrast Deep Jet Black Ink)
-    ctx.fillStyle = '#0a0f1d';
-    ctx.font = '600 38px/1.65 "Georgia", "Merriweather", "Times New Roman", serif';
-    ctx.textAlign = 'left';
+    // 6. Paragraph Typography: justified prose, first-line indents, and a
+    // shrink-to-fit pass so a dense page (long excerpt paragraphs) gets smaller
+    // type instead of silently losing its last lines.
+    const FONT_STACK = '"Georgia", "Merriweather", "Times New Roman", serif';
+    const LINE_RATIO = 1.48;
+    const PARAGRAPH_GAP = 0.28; // extra leading after a paragraph, in line heights
+    const maxY = 2060;
+    const indentPx = (size: number) => Math.round(size * 0.62);
 
-    const lineHeight = 64;
-    const maxLines = Math.floor((2060 - textY) / lineHeight);
-    let lineCount = 0;
+    // A chapter's opening page gets a drop cap: the initial is drawn ~2.9 lines
+    // tall and the first lines wrap beside it, the way a printed book opens.
+    const openingParagraph = (safePage.paragraphs[0] ?? '').trim();
+    const dropCharacter =
+      safePage.chapterStart && openingParagraph.length > 3 ? openingParagraph.charAt(0) : '';
+    const hasDropCap = dropCharacter.length > 0 && /[A-Za-z"'“]/.test(dropCharacter);
+    const DROP_LINES = 3;
 
-    for (let pIdx = 0; pIdx < safePage.paragraphs.length; pIdx++) {
-      if (lineCount >= maxLines) break;
-      const para = safePage.paragraphs[pIdx];
-      const words = para.split(' ');
-      let currentLine = '       '; // Indented opening
+    interface Line {
+      words: string[];
+      paraEnd: boolean;
+      /** Pixels reserved at the left of this line (drop cap column or indent). */
+      indentX: number;
+    }
 
-      for (let w = 0; w < words.length; w++) {
-        const testLine = currentLine + words[w] + ' ';
-        const metrics = ctx.measureText(testLine);
-        if (metrics.width > contentWidth && currentLine.trim().length > 0) {
-          ctx.fillText(currentLine.trimEnd(), leftMargin, textY);
-          textY += lineHeight;
-          lineCount++;
-          currentLine = words[w] + ' ';
-          if (lineCount >= maxLines) break;
-        } else {
-          currentLine = testLine;
+    const layoutParagraphs = (size: number): Line[] => {
+      ctx.font = `normal ${size}px ${FONT_STACK}`;
+      const lines: Line[] = [];
+      const space = ctx.measureText(' ').width;
+
+      // Reserve the cap's column by measuring it in its own font.
+      let dropWidth = 0;
+      if (hasDropCap) {
+        ctx.font = `bold ${Math.round(size * 2.9)}px ${FONT_STACK}`;
+        dropWidth = Math.round(ctx.measureText(dropCharacter).width) + Math.round(size * 0.4);
+        ctx.font = `normal ${size}px ${FONT_STACK}`;
+      }
+
+      safePage.paragraphs.forEach((para, paraIndex) => {
+        let words = para.split(/\s+/).filter(Boolean);
+        if (words.length === 0) return;
+
+        const isOpening = paraIndex === 0 && hasDropCap;
+        if (isOpening) {
+          // The initial is drawn as the cap, so the flow starts after it.
+          words = [words[0].slice(1), ...words.slice(1)].filter((word) => word.length > 0);
         }
-      }
 
-      if (currentLine.trim().length > 0 && lineCount < maxLines) {
-        ctx.fillText(currentLine.trimEnd(), leftMargin, textY);
-        textY += lineHeight * 1.35; // Paragraph spacing
-        lineCount++;
+        let current: string[] = [];
+        let currentWidth = 0;
+        let firstLine = true;
+        let lineInPara = 0;
+
+        // Lines 1–3 of the opening paragraph clear the cap; later lines use the
+        // normal paragraph indent.
+        const indentForLine = () => {
+          if (isOpening && lineInPara < DROP_LINES) return dropWidth;
+          return firstLine ? indentPx(size) : 0;
+        };
+
+        for (const word of words) {
+          const wordWidth = ctx.measureText(word).width;
+          const indent = indentForLine();
+          const limit = contentWidth - indent;
+          const nextWidth = current.length === 0 ? wordWidth : currentWidth + space + wordWidth;
+          if (current.length > 0 && nextWidth > limit) {
+            lines.push({ words: current, paraEnd: false, indentX: indent });
+            current = [word];
+            currentWidth = wordWidth;
+            firstLine = false;
+            lineInPara++;
+          } else {
+            current.push(word);
+            currentWidth = nextWidth;
+          }
+        }
+        if (current.length > 0) {
+          lines.push({ words: current, paraEnd: true, indentX: indentForLine() });
+        }
+      });
+      return lines;
+    };
+
+    const heightOf = (lines: Line[], lh: number) =>
+      lines.reduce((h, line) => h + lh + (line.paraEnd ? lh * PARAGRAPH_GAP : 0), 0);
+
+    // Start at comfortable reading size; step down only if the page overflows.
+    const candidates = [88, 82, 76, 70, 64];
+    let fontSize = candidates[0];
+    let lineHeight = Math.round(fontSize * LINE_RATIO);
+    let lines = layoutParagraphs(fontSize);
+    const budget = maxY - textY;
+
+    for (const size of candidates) {
+      const lh = Math.round(size * LINE_RATIO);
+      const candidate = layoutParagraphs(size);
+      if (heightOf(candidate, lh) <= budget) {
+        fontSize = size;
+        lineHeight = lh;
+        lines = candidate;
+        break;
       }
+      // Remember the smallest attempt as the fallback if nothing fits.
+      fontSize = size;
+      lineHeight = lh;
+      lines = candidate;
+    }
+
+    ctx.fillStyle = '#0a0f1d';
+    ctx.font = `normal ${fontSize}px ${FONT_STACK}`;
+    ctx.textAlign = 'left';
+    const spaceWidth = ctx.measureText(' ').width;
+
+    // The drop cap itself, drawn once under the first three lines.
+    if (hasDropCap) {
+      const capSize = Math.round(fontSize * 2.9);
+      ctx.font = `bold ${capSize}px ${FONT_STACK}`;
+      ctx.fillText(dropCharacter, leftMargin, textY + Math.round(capSize * 0.78));
+      ctx.font = `normal ${fontSize}px ${FONT_STACK}`;
+    }
+
+    const drawLine = (line: Line, y: number) => {
+      const x = leftMargin + line.indentX;
+      const target = contentWidth - line.indentX;
+      const text = line.words.join(' ');
+      const natural = ctx.measureText(text).width;
+      // Justify every line but the last of a paragraph, and never stretch a
+      // short line into rivers of white space.
+      const gapCount = line.words.length - 1;
+      const extra = target - natural;
+      // A line with only a few words would need huge gaps to fill the measure;
+      // leave those ragged rather than opening river-like holes in the text.
+      if (line.paraEnd || gapCount <= 0 || extra <= 0 || extra > fontSize * gapCount * 0.45) {
+        ctx.fillText(text, x, y);
+        return;
+      }
+      const gap = extra / gapCount;
+      let cursorX = x;
+      for (const word of line.words) {
+        ctx.fillText(word, cursorX, y);
+        cursorX += ctx.measureText(word).width + spaceWidth + gap;
+      }
+    };
+
+    for (const line of lines) {
+      if (textY + lineHeight > maxY) break;
+      drawLine(line, textY);
+      textY += lineHeight;
+      if (line.paraEnd) textY += Math.round(lineHeight * PARAGRAPH_GAP);
     }
 
     // 7. Page Number in Footer
     ctx.fillStyle = '#475569';
-    ctx.font = 'bold 30px "Georgia", serif';
+    ctx.font = 'bold 34px "Georgia", serif';
     ctx.textAlign = isLeftPage ? 'left' : 'right';
     const footerX = isLeftPage ? leftMargin : 1600 - rightMargin;
     ctx.fillText(`${safePage.pageNumber}`, footerX, 2140);

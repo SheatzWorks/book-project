@@ -89,15 +89,21 @@ export function findCanonMatch(
 }
 
 /** Maps a canon entry onto the storefront's 3D-compatible BookItem. */
+/** One canon entry by Project Gutenberg id (used by deep links and the API). */
+export function canonBookById(gutenbergId: number): BookItem | null {
+  const entry = CANON.find((e) => e.id === gutenbergId);
+  return entry ? mapGutenbergToBookItem(entry) : null;
+}
+
 export function mapGutenbergToBookItem(entry: GutenbergCanonEntry): BookItem {
   const h = Math.abs(hashString(entry.t + '|' + entry.a));
   return {
     id: `pg-${entry.id}`,
     title: entry.t,
     author: entry.a,
-    coverUrl: entry.c || proceduralCover(entry.t, entry.a, entry.g, String(entry.id)),
-    rating: parseFloat((4.6 + (h % 40) / 100).toFixed(1)),
-    reviewsCount: 2000 + (h % 60000),
+    coverUrl: entry.c ? `/api/cover?id=${entry.id}` : proceduralCover(entry.t, entry.a, entry.g, String(entry.id)),
+    rating: 0,
+    reviewsCount: 0,
     price: 0,
     isKindleUnlimited: false,
     spineWidth: 0.14 + (h % 12) * 0.008,

@@ -1,12 +1,17 @@
 'use client';
 
 import React, { useRef, useEffect, useMemo } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { BookItem, CarouselVariant } from '@/types/book';
 import { Book3D } from './Book3D';
-import { OpenBook3D } from './OpenBook3D';
+import {
+  OpenBook3D,
+  readingCameraPlacement,
+  SINGLE_PAGE_MAX_WIDTH,
+} from './OpenBook3D';
 import { useOnScreen } from '@/lib/ui-hooks';
+import { preloadCoverTexture } from './textures';
 
 interface BookCarouselCanvasProps {
   books: BookItem[];
@@ -23,8 +28,15 @@ interface BookCarouselCanvasProps {
   cameraFov?: number;
   enableKeyboardNav?: boolean;
   onSpreadChange?: (spreadIndex: number, totalSpreads: number) => void;
+  /** Reports whether the stage is narrow enough to read one page at a time. */
+  onReadingFocusChange?: (singlePage: boolean) => void;
   /** HUD spread navigation — nonce distinguishes repeated clicks on the same direction. */
   spreadNav?: { dir: number; nonce: number } | null;
+  /** HUD absolute page jump (contents list / progress scrubber). */
+  gotoPage?: { page: number; nonce: number } | null;
+  onChaptersChange?: (chapters: { title: string; page: number }[]) => void;
+  /** Horizontal swipe on the reading stage: 1 = next spread, -1 = previous. */
+  onReadingSwipe?: (direction: 1 | -1) => void;
 }
 
 // Number of books mounted in the 3D scene at once, centered on the active one.
@@ -41,7 +53,10 @@ function CarouselScene({
   onCloseReadingBook,
   soundEnabled = true,
   onSpreadChange,
+  onReadingFocusChange,
   spreadNav,
+  gotoPage,
+  onChaptersChange,
   variant = 'perspective-flow',
   depthPerspective = 1.2,
   tiltSensitivity = 0.4,
@@ -59,7 +74,10 @@ function CarouselScene({
   onCloseReadingBook?: () => void;
   soundEnabled?: boolean;
   onSpreadChange?: (spreadIndex: number, totalSpreads: number) => void;
+  onReadingFocusChange?: (singlePage: boolean) => void;
   spreadNav?: { dir: number; nonce: number } | null;
+  gotoPage?: { page: number; nonce: number } | null;
+  onChaptersChange?: (chapters: { title: string; page: number }[]) => void;
   variant: CarouselVariant;
   depthPerspective: number;
   tiltSensitivity: number;
@@ -76,6 +94,13 @@ function CarouselScene({
   const hoveredRef = useRef(false);
   const wasDraggingRef = useRef(false);
   const carouselGroupRef = useRef<THREE.Group>(null);
+  // Stage width decides the reading layout: a spread on tablet/desktop, one
+  // full-width page on phones (a spread there renders ~8px type).
+  const canvasWidth = useThree((state) => state.size.width);
+  const singlePageReading = canvasWidth > 0 && canvasWidth < SINGLE_PAGE_MAX_WIDTH;
+  useEffect(() => {
+    onReadingFocusChange?.(singlePageReading);
+  }, [singlePageReading, onReadingFocusChange]);
 
   // Remotion spring parameters: critically damped with physical inertia
   const springConfig = useMemo(() => ({ damping: 16, mass: 0.75, stiffness: 125 }), []);
@@ -170,11 +195,16 @@ function CarouselScene({
       );
     }
 
-    // 5. Camera zoom adjustment between carousel and 3D reading mode
-    const targetCameraZ = readingBook ? 3.15 : 4.3;
-    const targetCameraY = readingBook ? 0.04 : 0.15;
-    state.camera.position.z = THREE.MathUtils.lerp(state.camera.position.z, targetCameraZ, delta * 5);
-    state.camera.position.y = THREE.MathUtils.lerp(state.camera.position.y, targetCameraY, delta * 5);
+    // 5. Camera placement: framed to fit the whole open volume (or the single
+    //    page on portrait stages) so no part of the spread is ever cropped.
+        const fov = (state.camera as THREE.PerspectiveCamera).fov ?? 44;
+    const target = readingBook
+      ? readingCameraPlacement(state.size.width, state.size.height, fov, singlePageReading)
+      : { x: 0, y: 0.15, z: 4.3 };
+    const cameraLerp = Math.min(delta * 5, 1);
+    state.camera.position.x = THREE.MathUtils.lerp(state.camera.position.x, target.x, cameraLerp);
+    state.camera.position.z = THREE.MathUtils.lerp(state.camera.position.z, target.z, cameraLerp);
+    state.camera.position.y = THREE.MathUtils.lerp(state.camera.position.y, target.y, cameraLerp);
   });
 
   return (
@@ -255,11 +285,15 @@ function CarouselScene({
       {/* MODE 2: Physical 3D Opening Book Reader */}
       {readingBook && (
         <OpenBook3D
+          key={readingBook.id}
           book={readingBook}
           onClose={onCloseReadingBook || (() => {})}
           soundEnabled={soundEnabled}
+          singlePage={singlePageReading}
           onSpreadChange={onSpreadChange}
           spreadNav={spreadNav}
+          gotoPage={gotoPage}
+          onChaptersChange={onChaptersChange}
         />
       )}
     </>
@@ -275,6 +309,7 @@ export function BookCarouselCanvas({
   onCloseReadingBook,
   soundEnabled = true,
   onSpreadChange,
+  onReadingFocusChange,
   variant = 'perspective-flow',
   depthPerspective = 1.2,
   tiltSensitivity = 0.4,
@@ -282,6 +317,9 @@ export function BookCarouselCanvas({
   cameraFov = 44,
   enableKeyboardNav = true,
   spreadNav,
+  gotoPage,
+  onChaptersChange,
+  onReadingSwipe,
 }: BookCarouselCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const isPointerDownRef = useRef(false);
@@ -308,8 +346,58 @@ export function BookCarouselCanvas({
     }
   }, [catalogKey]);
 
+  // Warm the cover textures of the volumes about to rotate in, so a book never
+  // pops from its procedural placeholder to its artwork mid-transition.
+  useEffect(() => {
+    const N = books.length;
+    if (N === 0) return;
+    for (let d = -3; d <= 3; d++) {
+      preloadCoverTexture(books[(((activeIndex + d) % N) + N) % N]);
+    }
+  }, [activeIndex, books]);
+
   // Pause the WebGL loop entirely while scrolled out of view
   const inView = useOnScreen(containerRef, '100px');
+
+  // Opening a volume makes the stage taller than the space left below the
+  // headline, so the stage scrolls itself into view once it has grown to
+  // reading size — and the catalog position is remembered, so closing the book
+  // drops the visitor back where they were instead of at the top of the page.
+  const returnScrollRef = useRef<number | null>(null);
+  const openedBookIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (readingBook) {
+      if (returnScrollRef.current === null) {
+        returnScrollRef.current = window.scrollY;
+      }
+      openedBookIdRef.current = readingBook.id;
+      const timer = setTimeout(() => {
+        const el = containerRef.current;
+        if (!el) return;
+        const top = window.scrollY + el.getBoundingClientRect().top - 84;
+        window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      }, 350);
+      return () => clearTimeout(timer);
+    }
+
+    const bookId = openedBookIdRef.current;
+    const restoreTo = returnScrollRef.current;
+    openedBookIdRef.current = null;
+    returnScrollRef.current = null;
+    if (restoreTo === null) return;
+
+    // Prefer the catalog card the volume was opened from: the reader resizes
+    // the stage, and browser scroll anchoring makes a stored pixel offset land
+    // in the wrong place — the card is where the visitor expects to be back.
+    const card = bookId
+      ? document.querySelector<HTMLElement>(`[data-book-id="${bookId.replace(/"/g, '\\"')}"]`)
+      : null;
+    if (card) {
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } else {
+      window.scrollTo({ top: restoreTo, behavior: 'smooth' });
+    }
+  }, [readingBook]);
 
   // Keyboard navigation — only while the carousel is actually on screen
   useEffect(() => {
@@ -338,10 +426,17 @@ export function BookCarouselCanvas({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [enableKeyboardNav, activeIndex, books, onActiveIndexChange, onBookSelect, readingBook, inView]);
 
+  // Swipe-to-turn on the reading stage. The carousel's own drag is disabled
+  // while a volume is open, so a horizontal flick here turns a page instead.
+  const readingSwipeRef = useRef({ x: 0, y: 0, t: 0 });
+
   // Pointer dragging: the ring follows the finger live (progress is mutated
   // directly), then the spring snaps it to the nearest book on release.
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (readingBook) return;
+    if (readingBook) {
+      readingSwipeRef.current = { x: e.clientX, y: e.clientY, t: Date.now() };
+      return;
+    }
     isPointerDownRef.current = true;
     isDraggingRef.current = true;
     startXRef.current = e.clientX;
@@ -361,7 +456,19 @@ export function BookCarouselCanvas({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (!isPointerDownRef.current || readingBook) return;
+    if (readingBook) {
+      const start = readingSwipeRef.current;
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      const elapsed = Date.now() - start.t;
+      // A deliberate horizontal flick: far enough, mostly horizontal, quick
+      // enough not to be a slow drag, and not a scroll.
+      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4 && elapsed < 900) {
+        onReadingSwipe?.(dx < 0 ? 1 : -1);
+      }
+      return;
+    }
+    if (!isPointerDownRef.current) return;
     isPointerDownRef.current = false;
     isDraggingRef.current = false;
 
@@ -405,7 +512,9 @@ export function BookCarouselCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-[480px] md:h-[540px] select-none touch-pan-y"
+      className={`relative w-full select-none touch-pan-y ${
+        readingBook ? 'h-[74vh] min-h-[420px] max-h-[720px]' : 'h-[480px] md:h-[540px]'
+      }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -413,7 +522,9 @@ export function BookCarouselCanvas({
       onWheel={handleWheel}
     >
       <Canvas
-        shadows
+        // `percentage` keeps three's PCFShadowMap; the default (PCFSoft) is
+        // deprecated in three 0.185 and logged a warning on every frame batch.
+        shadows="percentage"
         dpr={[1, 1.75]}
         frameloop={inView ? 'always' : 'never'}
         performance={{ min: 0.5 }}
@@ -434,7 +545,10 @@ export function BookCarouselCanvas({
           onCloseReadingBook={onCloseReadingBook}
           soundEnabled={soundEnabled}
           onSpreadChange={onSpreadChange}
+          onReadingFocusChange={onReadingFocusChange}
           spreadNav={spreadNav}
+          gotoPage={gotoPage}
+          onChaptersChange={onChaptersChange}
           variant={variant}
           depthPerspective={depthPerspective}
           tiltSensitivity={tiltSensitivity}

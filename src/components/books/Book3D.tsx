@@ -9,6 +9,8 @@ import {
   createSpineTexture,
   createBackCoverTexture,
   createFallbackCoverTexture,
+  getCachedCoverTexture,
+  loadCoverTexture,
 } from './textures';
 
 interface Book3DProps {
@@ -41,6 +43,9 @@ export function Book3D({
 }: Book3DProps) {
   const groupRef = useRef<THREE.Group>(null);
   const meshGroupRef = useRef<THREE.Group>(null);
+  // Books mount mid-rotation when the ring window shifts; their first frame
+  // must snap to the ring position instead of lerping in from the origin.
+  const firstFrameRef = useRef(true);
   const [hovered, setHovered] = useState(false);
   const [coverTexture, setCoverTexture] = useState<THREE.Texture | null>(null);
 
@@ -50,47 +55,39 @@ export function Book3D({
   const spineDepth = Math.max(0.18, (book.spineWidth || 0.18) * 1.5);
   const coverBoardThickness = 0.022;
 
+  // Cover art comes from the session-wide texture cache so a volume rotating
+  // back into the ring reuses its already-uploaded texture instead of
+  // re-downloading it. Cached textures are shared and never disposed here.
   useEffect(() => {
     let isMounted = true;
-    let loadedTex: THREE.Texture | null = null;
-    const loader = new THREE.TextureLoader();
-    loader.setCrossOrigin('anonymous');
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
-    if (book.coverUrl) {
-      loader.load(
-        book.coverUrl,
-        (tex) => {
-          if (!isMounted) {
-            tex.dispose();
-            return;
-          }
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.generateMipmaps = true;
-          tex.minFilter = THREE.LinearMipmapLinearFilter;
-          loadedTex = tex;
-          setCoverTexture(tex);
-        },
-        undefined,
-        () => {
-          if (!isMounted) return;
-          // Fallback procedural cover on load error
-          setCoverTexture(createFallbackCoverTexture(book));
-        }
-      );
-    } else {
+    const applyFallback = () => {
       const fallback = createFallbackCoverTexture(book);
-      // Defer the state write; dispose if the book unmounts before it lands.
-      setTimeout(() => {
+      timer = setTimeout(() => {
         if (isMounted) setCoverTexture(fallback);
-        else fallback.dispose();
       }, 0);
+    };
+
+    const cached = getCachedCoverTexture(book.coverUrl);
+    if (cached) {
+      // Defer the state write so the render stays sync-clean.
+      timer = setTimeout(() => {
+        if (isMounted) setCoverTexture(cached);
+      }, 0);
+    } else if (book.coverUrl) {
+      loadCoverTexture(book.coverUrl).then((tex) => {
+        if (!isMounted) return;
+        if (tex) setCoverTexture(tex);
+        else applyFallback();
+      });
+    } else {
+      applyFallback();
     }
 
     return () => {
       isMounted = false;
-      // Loaded cover textures are per-instance (never in the shared cache),
-      // so dispose them when this book unmounts or switches books.
-      loadedTex?.dispose();
+      if (timer) clearTimeout(timer);
     };
   }, [book]);
 
@@ -278,6 +275,15 @@ export function Book3D({
       const breathTime = state.clock.getElapsedTime();
       targetY += Math.sin(breathTime * 1.8) * 0.04;
       targetRotY += Math.sin(breathTime * 1.2) * 0.05;
+    }
+
+    // First frame of a newly mounted volume: place it exactly where the ring
+    // is, otherwise it would glide in through the centre of the stage.
+    if (firstFrameRef.current) {
+      firstFrameRef.current = false;
+      groupRef.current.position.set(targetX, targetY, targetZ);
+      groupRef.current.rotation.set(targetRotX, targetRotY, targetRotZ);
+      return;
     }
 
     // Lerp group coordinates for 60/120fps fluid responsiveness

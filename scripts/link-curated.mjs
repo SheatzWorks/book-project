@@ -15,7 +15,7 @@ const MANUAL = {
   'ol-meditations': 2680, // Meditations — Marcus Aurelius, Emperor of Rome
   'ol-crime-punishment': 2554, // Crime and Punishment — Dostoyevsky, Fyodor
   'ol-art-of-war': 132, // The Art of War — Sunzi
-  'ol-metamorphosis': 26298, // The Metamorphosis — Kafka, Franz
+  'ol-metamorphosis': 5200, // The Metamorphosis — Kafka, Franz
 };
 
 const norm = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();

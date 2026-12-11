@@ -1,37 +1,53 @@
 /**
- * On-device book summarizer — Falconsai/text_summarization, a T5-small
- * fine-tuned for summarization, quantized to Q4_0 GGUF (~39 MB) and run in the
- * browser by llama.cpp through wllama.
- *
- * The model is a *generative* summarizer: it writes its own sentences, unlike
- * the function-calling extractor this replaced. Its context window is 512
- * tokens, so a book excerpt is summarized map-reduce style — each passage gets
- * a short summary, then the passage summaries are folded into one paragraph.
- *
- * Everything stays on the device: the weights download once from Hugging Face,
- * are cached by the browser, and are reused offline afterwards.
+ * On-device book summarizer. Two interchangeable models run via wllama:
+ *  - "t5"      Falconsai/text_summarization (T5-small, 60M, Q4_0 ~39 MB). Default.
+ *  - "smollm2" SmolLM2-135M-Instruct (Q4_K_M ~105 MB). More fluent; chat-prompted.
+ * Switch ACTIVE_MODEL to A/B — no other change needed. Both work offline after the
+ * one-time download. extractiveSummary() is a zero-download faithful fallback.
  */
 import { Wllama } from '@wllama/wllama/esm/index.js';
 
-/** Short name shown in the reader UI. */
-export const SUMMARIZER_LABEL = 'Falconsai T5';
+export type SummarizerModelId = 't5' | 'smollm2';
 
-/** Approximate download size, shown before the first run. */
-export const SUMMARIZER_SIZE = '39 MB';
+interface SummarizerModel {
+  id: SummarizerModelId;
+  label: string;
+  size: string;
+  url: string;
+  kind: 'encoder-decoder' | 'chat';
+}
 
-const MODEL_URL =
-  'https://huggingface.co/fernandoruiz/text_summarization-Q4_0-GGUF/resolve/main/text_summarization-q4_0.gguf';
+const MODELS: Record<SummarizerModelId, SummarizerModel> = {
+  t5: {
+    id: 't5',
+    label: 'Falconsai T5',
+    size: '39 MB',
+    url: 'https://huggingface.co/fernandoruiz/text_summarization-Q4_0-GGUF/resolve/main/text_summarization-q4_0.gguf',
+    kind: 'encoder-decoder',
+  },
+  smollm2: {
+    id: 'smollm2',
+    label: 'SmolLM2 135M',
+    size: '105 MB',
+    url: 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf',
+    kind: 'chat',
+  },
+};
 
-/** Served from `public/`, matching the installed wllama runtime. */
+/** Choose the active model here. Default keeps the small 39 MB download. */
+export const ACTIVE_MODEL: SummarizerModelId = 't5';
+const MODEL = MODELS[ACTIVE_MODEL];
+
+export const SUMMARIZER_LABEL = MODEL.label;
+export const SUMMARIZER_SIZE = MODEL.size;
+
 const WASM_PATH = '/wllama/wllama.wasm';
 
 export type SummarizerStage = 'download' | 'writing';
 
 export interface SummarizerProgress {
   stage: SummarizerStage;
-  /** Bytes received (download stage) or passages finished (writing stage). */
   loaded: number;
-  /** Total bytes (download stage) or total passages (writing stage). */
   total: number;
 }
 
@@ -41,15 +57,9 @@ export interface SummaryRequest {
   excerpt: string;
 }
 
-/**
- * T5 was trained on ~512 tokens; at roughly four characters per token that is
- * about 2000 characters, and the passage + prompt must fit together.
- */
 const PASSAGE_CHARS = 1100;
-/** Longest input we hand to the model for one call. */
 const PASSAGE_CEILING = 1400;
-/** Refuse to grind forever on absurd inputs. */
-const MAX_PASSAGES = 8;
+const MAX_PASSAGES = 24; // safety ceiling only; the sampler already bounds the excerpt
 
 function splitPassages(text: string, limit: number): string[] {
   const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 0);
@@ -63,8 +73,6 @@ function splitPassages(text: string, limit: number): string[] {
     current = current ? `${current} ${sentence}` : sentence;
   }
   if (current) chunks.push(current);
-
-  // Guard against one sentence longer than the window.
   const out: string[] = [];
   for (const chunk of chunks) {
     if (chunk.length <= PASSAGE_CEILING) {
@@ -84,22 +92,11 @@ function splitPassages(text: string, limit: number): string[] {
 }
 
 function tidy(text: string): string {
-  return text
-    .replace(/\s+/g, ' ')
-    .replace(/\s+([.,;:!?])/g, '$1')
-    .trim();
+  return text.replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').trim();
 }
 
-/**
- * Small models loop: the same sentence can come back twice, and a fold can
- * repeat a line already present. Keep the first occurrence and drop lines that
- * merely restate a longer one.
- */
 function dedupeSentences(text: string): string {
-  const sentences = text
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const sentences = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
   const kept: string[] = [];
   const seen = new Set<string>();
   for (const sentence of sentences) {
@@ -112,80 +109,92 @@ function dedupeSentences(text: string): string {
   return kept.join(' ');
 }
 
+/** Zero-model fallback: verbatim lead + evenly-spaced sentences. Faithful, instant. */
+export function extractiveSummary(text: string, maxSentences = 6): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 20);
+  if (sentences.length <= maxSentences) return sentences.join(' ');
+  const picked = [sentences[0]];
+  const step = (sentences.length - 1) / (maxSentences - 1);
+  for (let i = 1; i < maxSentences; i++) picked.push(sentences[Math.round(i * step)]);
+  return dedupeSentences(picked.join(' '));
+}
+
+const CHAT_SYSTEM =
+  'You are a precise summarizer. Write a faithful, concise summary of the given passage in plain prose. ' +
+  'Do not invent details, names, or events that are not in the text.';
+
 export class BookSummarizer {
-  private constructor(private readonly wllama: Wllama) {}
+  private constructor(private readonly wllama: Wllama, private readonly model: SummarizerModel) {}
 
   static async load(
-    onProgress?: (progress: SummarizerProgress) => void
+    onProgress?: (p: SummarizerProgress) => void,
+    modelId: SummarizerModelId = ACTIVE_MODEL
   ): Promise<BookSummarizer> {
-    const wllama = new Wllama({
-      'single-thread/wllama.wasm': WASM_PATH,
-    });
-
-    await wllama.loadModelFromUrl(MODEL_URL, {
+    const model = MODELS[modelId];
+    const wllama = new Wllama({ 'single-thread/wllama.wasm': WASM_PATH });
+    await wllama.loadModelFromUrl(model.url, {
       n_ctx: 1024,
       useCache: true,
-      progressCallback: ({ loaded, total }) => {
-        onProgress?.({ stage: 'download', loaded, total });
-      },
+      progressCallback: ({ loaded, total }) => onProgress?.({ stage: 'download', loaded, total }),
     });
-
-    return new BookSummarizer(wllama);
+    return new BookSummarizer(wllama, model);
   }
 
-  /** True when the runtime understood the file as T5 (encoder + decoder). */
   get architecture(): string {
     return this.wllama.isEncoderDecoderArchitecture() ? 'encoder-decoder' : 'decoder-only';
   }
 
-  private async generate(prompt: string, maxNewTokens: number): Promise<string> {
-    // Greedy decoding: a summarizer should be predictable, not creative. The
-    // repeat penalty stops a 60M model from looping on one sentence.
+  private async generate(passage: string, maxNewTokens: number, signal?: AbortSignal): Promise<string> {
+    if (this.model.kind === 'encoder-decoder') {
+      const output = await this.wllama.createCompletion(`summarize: ${passage}`, {
+        nPredict: maxNewTokens,
+        sampling: { temp: 0, penalty_repeat: 1.2, penalty_last_n: 256 },
+        abortSignal: signal,
+      });
+      return dedupeSentences(tidy(output));
+    }
+    const prompt =
+      `</s>\n<|system|>\n${CHAT_SYSTEM}\n</s>\n` +
+      `</s>\n<|user|>\nSummarize this passage in 2-3 sentences, faithfully:\n\n${passage}\n</s>\n` +
+      `</s>\n<|assistant|>\n`;
     const output = await this.wllama.createCompletion(prompt, {
       nPredict: maxNewTokens,
-      sampling: { temp: 0, penalty_repeat: 1.2, penalty_last_n: 256 },
+      sampling: { temp: 0.2, top_p: 0.9, penalty_repeat: 1.1 },
+      abortSignal: signal,
     });
-    return dedupeSentences(tidy(output));
+    const trimmed = output.split('</s>')[0].split('<|endoftext|>')[0];
+    return dedupeSentences(tidy(trimmed));
   }
 
-  /**
-   * Summarizes the excerpt: one short summary per passage, then a final fold
-   * that keeps the whole thing to a readable paragraph.
-   */
-  async summarize(
-    request: SummaryRequest,
-    onProgress?: (progress: SummarizerProgress) => void
-  ): Promise<string> {
+  async summarize(request: SummaryRequest, onProgress?: (p: SummarizerProgress) => void, signal?: AbortSignal): Promise<string> {
     const excerpt = request.excerpt.replace(/\s+/g, ' ').trim();
     if (!excerpt) throw new Error('There is nothing to summarize yet.');
-
-    const passages = splitPassages(excerpt, PASSAGE_CHARS).slice(0, MAX_PASSAGES);
+    let passages = splitPassages(excerpt, PASSAGE_CHARS);
+    if (passages.length > MAX_PASSAGES) {
+      console.warn(`Summarizer: ${passages.length} passages exceed ceiling ${MAX_PASSAGES}; truncating.`);
+      passages = passages.slice(0, MAX_PASSAGES);
+    }
     const partials: string[] = [];
-
     for (let i = 0; i < passages.length; i++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       onProgress?.({ stage: 'writing', loaded: i, total: passages.length + 1 });
-      const summary = await this.generate(`summarize: ${passages[i]}`, 72);
+      const summary = await this.generate(passages[i], 72, signal);
       if (summary) partials.push(summary);
     }
     if (partials.length === 0) return '';
-
     onProgress?.({ stage: 'writing', loaded: passages.length, total: passages.length + 1 });
-
     const notes = dedupeSentences(partials.join(' '));
-
-    // One passage is already a summary; re-summarizing it usually only loses
-    // detail. Fold only when there is more than one.
     if (partials.length === 1) return notes;
-
     if (notes.length <= PASSAGE_CEILING) {
-      const folded = await this.generate(`summarize: ${notes}`, 110);
+      const folded = await this.generate(notes, 110, signal);
       return folded || notes;
     }
-
     const halves = splitPassages(notes, PASSAGE_CHARS);
     const folded: string[] = [];
     for (const half of halves) {
-      const text = await this.generate(`summarize: ${half}`, 72);
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const text = await this.generate(half, 72, signal);
       if (text) folded.push(text);
     }
     return dedupeSentences(folded.join(' ')) || notes;

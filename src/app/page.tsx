@@ -1,18 +1,19 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StorefrontHero } from '@/components/books/StorefrontHero';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
 import { BookItem } from '@/types/book';
 import { searchOpenLibrary, fetchBooksBySubject } from '@/lib/openLibrary';
 import { fetchCanonBooks } from '@/lib/gutenberg';
+import { prefetchBookPages } from '@/lib/useGutenbergPages';
 import { proceduralCover } from '@/lib/uniqueCover';
 import { InstantSampleReader } from '@/components/books/InstantSampleReader';
 import { PdfDocumentReader } from '@/components/books/PdfDocumentReader';
 import { ArchivalFlourish } from '@/components/books/ArchivalFlourish';
 import { PersonalBookshelfDrawer } from '@/components/books/PersonalBookshelfDrawer';
 import dynamic from 'next/dynamic';
-import { CATEGORIES, subjectFor } from '@/lib/categories';
+import { subjectFor } from '@/lib/categories';
 import {
   BookOpen,
   Search,
@@ -37,6 +38,29 @@ const GSAPReadingExperience = dynamic(() =>
     default: m.GSAPReadingExperience,
   }))
 );
+
+/**
+ * Identity of a volume in the catalog. Curated picks and the Gutenberg canon
+ * both carry the same public-domain works, so keying the merge on the ebook id
+ * (not just the storefront id) keeps one card per work instead of listing
+ * "Pride and Prejudice" twice under two different author formats.
+ */
+function bookKey(book: BookItem): string {
+  return book.gutenbergId ? `gutenberg:${book.gutenbergId}` : `book:${book.id}`;
+}
+
+/** Appends only volumes the shelf doesn't already hold. */
+function mergeUnique(prev: BookItem[], incoming: BookItem[]): BookItem[] {
+  const seen = new Set(prev.map(bookKey));
+  const merged = [...prev];
+  for (const book of incoming) {
+    const key = bookKey(book);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(book);
+  }
+  return merged;
+}
 
 /** Loading placeholder matching the shelf card layout — shown while a
  * search or category fetch is in flight so the grid never feels stuck. */
@@ -77,6 +101,12 @@ export default function HomePage() {
   const [isSearching, setIsSearching] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [page, setPage] = useState(1);
+  // Infinite scroll: false once the active catalog is exhausted.
+  const [hasMore, setHasMore] = useState(true);
+  const [sentinelVisible, setSentinelVisible] = useState(false);
+  const sentinelObserverRef = useRef<IntersectionObserver | null>(null);
+  // Guards against two intersections firing before `isLoadingMore` re-renders.
+  const loadingMoreRef = useRef(false);
   // Size of the open-source (Project Gutenberg) library, learned from /api/canon.
   const [canonTotal, setCanonTotal] = useState(0);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -88,7 +118,6 @@ export default function HomePage() {
   } | null>(null);
   const scrollBarRef = useRef<HTMLDivElement>(null);
 
-  const categories = CATEGORIES;
 
   // Load user's saved bookshelf on mount (deferred one tick so the effect
   // body never sets state synchronously — also keeps hydration clean).
@@ -142,6 +171,7 @@ export default function HomePage() {
 
     const run = () => {
       setPage(1);
+      setHasMore(true);
 
       if (searchQuery.trim() !== '') {
         setIsSearching(true);
@@ -172,10 +202,7 @@ export default function HomePage() {
           .then((res) => {
             if (isCancelled || res.books.length === 0) return;
             setCanonTotal(res.total);
-            setBooks((prev) => {
-              const ids = new Set(prev.map((b) => b.id));
-              return [...prev, ...res.books.filter((b) => !ids.has(b.id))];
-            });
+            setBooks((prev) => mergeUnique(prev, res.books));
           })
           .catch(() => undefined);
       } else if (selectedCategory === 'Public Domain') {
@@ -222,23 +249,22 @@ export default function HomePage() {
     };
   }, [searchQuery, selectedCategory]);
 
-  // Load more books function (paging through Open Library or curated archive)
-  const handleLoadMore = async () => {
+  // Infinite pagination: pulls the next page of the active catalog. Called by
+  // the scroll sentinel below the grid — there is no "load more" button, the
+  // list simply keeps filling while there is more to fetch.
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
     setIsLoadingMore(true);
     const nextPage = page + 1;
     try {
       if (searchQuery.trim() !== '') {
         const moreResults = await searchOpenLibrary(searchQuery, 24, nextPage);
         if (moreResults.length > 0) {
-          setBooks((prev) => {
-            const ids = new Set(prev.map((b) => b.id));
-            const newBooks = moreResults.filter((b) => !ids.has(b.id));
-            return [...prev, ...newBooks];
-          });
+          setBooks((prev) => mergeUnique(prev, moreResults));
           setPage(nextPage);
-          setToastMessage(`Loaded ${moreResults.length} more volumes for "${searchQuery}"`);
         } else {
-          setToastMessage('No additional volumes found for this search.');
+          setHasMore(false);
         }
       } else if (selectedCategory === 'All' || selectedCategory === 'Public Domain') {
         // Page deeper into the open-source Project Gutenberg library —
@@ -246,47 +272,69 @@ export default function HomePage() {
         const res = await fetchCanonBooks({ page: nextPage, limit: 24 });
         if (res.books.length > 0) {
           setCanonTotal(res.total);
-          setBooks((prev) => {
-            const ids = new Set(prev.map((b) => b.id));
-            const newBooks = res.books.filter((b) => !ids.has(b.id));
-            return [...prev, ...newBooks];
-          });
+          setBooks((prev) => mergeUnique(prev, res.books));
           setPage(nextPage);
-          setToastMessage(`Loaded ${res.books.length} more full-text volumes • ${res.total} available`);
+          if (nextPage * 24 >= res.total) setHasMore(false);
         } else {
-          setToastMessage('You have reached the end of the open library.');
+          setHasMore(false);
         }
       } else {
         const subject = subjectFor(selectedCategory);
         const offset = (nextPage - 1) * 24;
         const fetched = await fetchBooksBySubject(subject, 24, offset);
         if (fetched.length > 0) {
-          setBooks((prev) => {
-            const ids = new Set(prev.map((b) => b.id));
-            const newBooks = fetched.filter((b) => !ids.has(b.id));
-            return [...prev, ...newBooks];
-          });
+          setBooks((prev) => mergeUnique(prev, fetched));
           setPage(nextPage);
-          setToastMessage(`Loaded 24 more ${selectedCategory} volumes`);
+        } else {
+          setHasMore(false);
         }
       }
     } catch (err) {
+      // A failed page stops the auto-loader rather than retrying in a hot loop;
+      // changing the search or category starts it again.
       console.error('Failed to load more books:', err);
+      setHasMore(false);
     } finally {
+      loadingMoreRef.current = false;
       setIsLoadingMore(false);
-      setTimeout(() => setToastMessage(null), 3000);
     }
-  };
+  }, [page, searchQuery, selectedCategory]);
 
-  // Dynamic category counts — computed from the live catalog so the badges
-  // reflect what is actually displayed (curated picks + open-library canon).
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { All: books.length };
-    books.forEach((b) => {
-      counts[b.genre] = (counts[b.genre] || 0) + 1;
-    });
-    return counts;
-  }, [books]);
+  // The trigger reads the newest handler through a ref so the effect below does
+  // not need to depend on a function that is recreated every render.
+  const loadMoreRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    loadMoreRef.current = handleLoadMore;
+  }, [handleLoadMore]);
+
+  useEffect(() => {
+    if (!sentinelVisible || !hasMore || isSearching || isLoadingMore) return;
+    void loadMoreRef.current();
+  }, [sentinelVisible, hasMore, isSearching, isLoadingMore]);
+
+  // Re-attached whenever the sentinel mounts (it unmounts while a search is in
+  // flight), so the observer always watches a live node.
+  const attachSentinel = useCallback((node: HTMLDivElement | null) => {
+    sentinelObserverRef.current?.disconnect();
+    sentinelObserverRef.current = null;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setSentinelVisible(entry.isIntersecting),
+      // Pre-load well before the sentinel reaches the viewport so the grid
+      // never shows a gap at the bottom edge.
+      { rootMargin: '900px 0px' }
+    );
+    observer.observe(node);
+    sentinelObserverRef.current = observer;
+  }, []);
+
+  // Opening a volume is gated on its full text (~1MB from Gutenberg), so warm
+  // it as soon as the reader hovers the card or tabs to its buttons.
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handlePrefetchBook = (book: BookItem) => {
+    if (prefetchTimerRef.current) clearTimeout(prefetchTimerRef.current);
+    prefetchTimerRef.current = setTimeout(() => prefetchBookPages(book), 180);
+  };
 
   const handleOpenSample = (book: BookItem) => {
     setSampleBook(book);
@@ -299,15 +347,66 @@ export default function HomePage() {
     setIsPdfOpen(true);
   };
 
-  const handleOpen3DVolume = (book: BookItem) => {
+  const handleOpen3DVolume = useCallback((book: BookItem, page?: number) => {
     setIsPdfOpen(false);
     setIsSampleOpen(false);
-    // Ask the hero carousel to surface (and select) this volume.
-    setOpenBookRequest({ book, nonce: Date.now() });
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    // Ask the hero carousel to surface (and select) this volume. The nonce is
+    // monotonic (not a timestamp) so two requests in the same millisecond are
+    // still distinct — otherwise the second click would be treated as already
+    // handled and the first book would stay on the stand.
+    setOpenBookRequest((prev) => ({ book, nonce: (prev?.nonce ?? 0) + 1, page }));
+    // The stage scrolls itself into view (see BookCarouselCanvas) and restores
+    // the catalog scroll position on close — no forced jump to the page top.
+  }, []);
+
+  // Deep link: /?book=pg-1342 (or a curated id such as ol-dune) opens that
+  // volume straight in the reader. Runs once; later renders are ignored.
+  const deepLinkHandledRef = useRef(false);
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    deepLinkHandledRef.current = true;
+    const id = new URLSearchParams(window.location.search).get('book');
+    if (!id) return;
+
+    let cancelled = false;
+    // A shared link can name the page to land on (1-based in the URL).
+    const pageParam = Number(new URLSearchParams(window.location.search).get('page'));
+    const targetPage =
+      Number.isFinite(pageParam) && pageParam > 1 ? Math.floor(pageParam) - 1 : undefined;
+    const open = (book: BookItem) => {
+      if (cancelled) return;
+      handleOpen3DVolume(book, targetPage);
+      setToastMessage(`Opening “${book.title}” from your link.`);
+      setTimeout(() => setToastMessage(null), 3000);
+    };
+
+    const local = REAL_CURATED_BOOKS.find(
+      (b) =>
+        b.id === id ||
+        (b.gutenbergId ? `pg-${b.gutenbergId}` === id || String(b.gutenbergId) === id : false)
+    );
+    if (local) {
+      // Deliberately no cleanup: React's StrictMode double-invokes this effect,
+      // and cancelling the only scheduled open would make the link a no-op in
+      // development. The handled-flag above already prevents re-entry.
+      setTimeout(() => open(local), 200);
+      return;
     }
-  };
+
+    const numericId = /^pg-(\d+)$/.exec(id)?.[1] ?? (/^\d+$/.test(id) ? id : null);
+    if (!numericId) return;
+    fetch(`/api/canon?id=${numericId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { books?: BookItem[] } | null) => {
+        const book = data?.books?.[0];
+        if (book) open(book);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [handleOpen3DVolume]);
 
   const handleRemoveFromBookshelf = (id: string) => {
     const updated = bookshelf.filter((b) => b.id !== id);
@@ -345,6 +444,9 @@ export default function HomePage() {
     setSearchQuery('');
     setSelectedCategory('All');
   };
+
+  // Release the observer when the catalog unmounts.
+  useEffect(() => () => sentinelObserverRef.current?.disconnect(), []);
 
   const scrollToTop = () => {
     if (typeof window !== 'undefined') {
@@ -462,7 +564,6 @@ export default function HomePage() {
         <StorefrontHero
           books={books}
           selectedCategory={selectedCategory}
-          onCategoryChange={setSelectedCategory}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           openBookRequest={openBookRequest}
@@ -523,37 +624,6 @@ export default function HomePage() {
             </p>
           </div>
 
-          {/* Category Filter Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5 editorial-glass-subtle p-1.5 rounded-2xl border border-neutral-800 max-w-2xl">
-            {categories.map((cat) => {
-              const count = categoryCounts[cat] || 0;
-              const isSelected = selectedCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
-                    isSelected
-                      ? 'bg-amber-400 text-neutral-950 font-bold shadow-sm'
-                      : 'text-neutral-400 hover:text-neutral-200'
-                  }`}
-                >
-                  <span>{cat}</span>
-                  {count > 0 && selectedCategory === 'All' && (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                        isSelected
-                          ? 'bg-neutral-950/20 text-neutral-950'
-                          : 'bg-neutral-800 text-neutral-500'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
         </div>
 
         {/* Dynamic Search Feedback & Active Query Indicator */}
@@ -609,6 +679,9 @@ export default function HomePage() {
                 : books.map((book, cardIndex) => (
                 <div
                   key={book.id}
+                  data-book-id={book.id}
+                  onPointerEnter={() => handlePrefetchBook(book)}
+                  onFocus={() => handlePrefetchBook(book)}
                   className="shelf-book-card group relative p-1 rounded-2xl bg-neutral-900/60 border border-neutral-800/80 hover:border-amber-400/40 transition-all duration-300 shadow-xl"
                   style={{ '--card-index': Math.min(cardIndex, 15) } as React.CSSProperties}
                 >
@@ -646,10 +719,12 @@ export default function HomePage() {
                             <span className="text-[10px] font-medium text-amber-700 tracking-wider uppercase font-mono">
                               {book.genre}
                             </span>
-                            <div className="flex items-center gap-1 text-[11px] font-mono text-amber-600 font-semibold">
-                              <Star className="w-3 h-3 fill-amber-500 text-amber-600" />
-                              <span>{book.rating.toFixed(1)}</span>
-                            </div>
+                            {book.rating > 0 && (
+                              <div className="flex items-center gap-1 text-[11px] font-mono text-amber-600 font-semibold">
+                                <Star className="w-3 h-3 fill-amber-500 text-amber-600" />
+                                <span>{book.rating.toFixed(1)}</span>
+                              </div>
+                            )}
                           </div>
 
                           <h3 className="font-serif font-normal text-[#2e261a] text-lg leading-snug line-clamp-1 group-hover:text-amber-200 transition-colors">
@@ -716,14 +791,21 @@ export default function HomePage() {
 
             {/* Tail skeletons while the next catalog page is fetching */}
             {isLoadingMore && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-6">
-                {Array.from({ length: 3 }).map((_, i) => (
-                  <BookCardSkeleton key={`sk-more-${i}`} />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-6">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <BookCardSkeleton key={`sk-more-${i}`} />
+                  ))}
+                </div>
+                <p className="mt-6 text-center text-xs font-mono text-neutral-500 flex items-center justify-center gap-2">
+                  <span className="w-3 h-3 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+                  Loading more volumes from the open library…
+                </p>
+              </>
             )}
 
-            {/* Load More Volumes (Infinite Pagination Engine) */}
+            {/* Infinite scroll: the next page is fetched automatically as this
+                sentinel nears the viewport, so the catalog never needs a button. */}
             <div className="mt-14 text-center space-y-3">
               <div className="text-xs font-mono text-neutral-500">
                 Displaying {books.length} volumes
@@ -731,23 +813,13 @@ export default function HomePage() {
                   ? ` of ${canonTotal.toLocaleString()} in the open library`
                   : ' from the global archive'}
               </div>
-              <button
-                onClick={handleLoadMore}
-                disabled={isLoadingMore}
-                className="inline-flex items-center gap-2.5 px-7 py-3 rounded-full bg-neutral-900 hover:bg-neutral-800 active:scale-95 text-neutral-200 hover:text-[#7a4a10] text-xs font-semibold transition-all border border-neutral-700/80 cursor-pointer shadow-xl disabled:opacity-50"
-              >
-                {isLoadingMore ? (
-                  <>
-                    <div className="w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-                    <span>Fetching more volumes from the open library...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Load 24 More Real Books</span>
-                  </>
-                )}
-              </button>
+              {hasMore ? (
+                <div ref={attachSentinel} aria-hidden="true" className="h-px w-full" />
+              ) : (
+                <p className="text-[11px] font-mono text-neutral-500">
+                  End of the open library — every volume is loaded.
+                </p>
+              )}
             </div>
           </>
         )}
@@ -886,10 +958,10 @@ export default function HomePage() {
                 Archival Genres
               </h4>
               <ul className="space-y-2 text-neutral-400">
-                <li onClick={() => setSelectedCategory('Sci-Fi')} className="hover:text-amber-700 transition-colors cursor-pointer">Science Fiction</li>
-                <li onClick={() => setSelectedCategory('Classic Literature')} className="hover:text-amber-700 transition-colors cursor-pointer">Classic Literature</li>
-                <li onClick={() => setSelectedCategory('Philosophy')} className="hover:text-amber-700 transition-colors cursor-pointer">Philosophy &amp; Ethics</li>
-                <li onClick={() => setSelectedCategory('Mystery')} className="hover:text-amber-700 transition-colors cursor-pointer">Mystery &amp; Detective</li>
+                <li>Science Fiction</li>
+                <li>Classic Literature</li>
+                <li>Philosophy &amp; Ethics</li>
+                <li>Mystery &amp; Detective</li>
               </ul>
             </div>
 

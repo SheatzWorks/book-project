@@ -55,6 +55,49 @@ function failurePages(book: BookItem): PageContent[] {
  * for a real book. Non-Gutenberg volumes keep the generated archival pages
  * (their full text is not in the public domain).
  */
+/**
+ * Fetches and paginates one volume into the shared page cache. Shared by the
+ * reader (on mount) and by prefetching (hover / carousel focus) so a click
+ * almost never waits on the multi-second Gutenberg download.
+ */
+function loadBookText(book: BookItem): Promise<void> | null {
+  if (!book.gutenbergId) return null;
+  const bid = book.id;
+  if (pageCache.has(bid) || inflight.has(bid) || failedIds.has(bid)) return null;
+
+  const announce = (ok: boolean) => {
+    window.dispatchEvent(new CustomEvent(PAGES_EVENT, { detail: { id: bid, ok } }));
+  };
+
+  const load = fetchGutenbergText(book.gutenbergId)
+    .then((text) => {
+      const pages = text ? paginateBookText(text) : [];
+      if (pages.length > 0) {
+        pageCache.set(bid, pages);
+        announce(true);
+      } else {
+        failedIds.add(bid);
+        announce(false);
+      }
+    })
+    .catch(() => {
+      failedIds.add(bid);
+      announce(false);
+    })
+    .finally(() => {
+      inflight.delete(bid);
+    });
+
+  inflight.set(bid, load);
+  return load;
+}
+
+/** Starts loading a volume's full text before it is opened. */
+export function prefetchBookPages(book: BookItem | null | undefined): void {
+  if (!book) return;
+  void loadBookText(book);
+}
+
 export function useGutenbergPages(book: BookItem | null): {
   pages: PageContent[];
   realPending: boolean;
@@ -63,34 +106,8 @@ export function useGutenbergPages(book: BookItem | null): {
   const [failed, setFailed] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (!book || !book.gutenbergId) return;
-    const bid = book.id;
-    if (pageCache.has(bid) || inflight.has(bid) || failedIds.has(bid)) return;
-
-    const announce = (ok: boolean) => {
-      window.dispatchEvent(new CustomEvent(PAGES_EVENT, { detail: { id: bid, ok } }));
-    };
-
-    const load = fetchGutenbergText(book.gutenbergId)
-      .then((text) => {
-        const pages = text ? paginateBookText(text) : [];
-        if (pages.length > 0) {
-          pageCache.set(bid, pages);
-          announce(true);
-        } else {
-          failedIds.add(bid);
-          announce(false);
-        }
-      })
-      .catch(() => {
-        failedIds.add(bid);
-        announce(false);
-      })
-      .finally(() => {
-        inflight.delete(bid);
-      });
-
-    inflight.set(bid, load);
+    if (!book) return;
+    void loadBookText(book);
   }, [book]);
 
   // Readers that arrive while another instance holds the request subscribe

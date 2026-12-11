@@ -6,13 +6,13 @@ import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
 import { BookItem, CarouselVariant } from '@/types/book';
 import { fetchBooksBySubject } from '@/lib/openLibrary';
 import { fetchCanonBooks } from '@/lib/gutenberg';
-import { CATEGORIES, subjectFor } from '@/lib/categories';
+import { subjectFor } from '@/lib/categories';
 import { Play, Pause, Search } from 'lucide-react';
+import { useReducedMotion } from '@/lib/ui-hooks';
 
 interface StorefrontHeroProps {
   initialVariant?: CarouselVariant;
   selectedCategory?: string;
-  onCategoryChange?: (category: string) => void;
   books?: BookItem[];
   /** Mobile-only search field wired to the page-level search state. */
   searchQuery?: string;
@@ -24,7 +24,6 @@ interface StorefrontHeroProps {
 export function StorefrontHero({
   initialVariant = 'perspective-flow',
   selectedCategory = 'All',
-  onCategoryChange,
   books: externalBooks,
   searchQuery,
   onSearchChange,
@@ -34,6 +33,16 @@ export function StorefrontHero({
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [fetchedBooks, setFetchedBooks] = useState<BookItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  const reducedMotion = useReducedMotion();
+
+  // Disable auto-rotate when user prefers reduced motion
+  useEffect(() => {
+    if (reducedMotion) {
+      const timer = setTimeout(() => setAutoRotate(false), 0);
+      return () => clearTimeout(timer);
+    }
+  }, [reducedMotion]);
 
   // When category changes and externalBooks is not provided, fetch or filter real books
   useEffect(() => {
@@ -116,7 +125,6 @@ export function StorefrontHero({
     return base;
   })();
 
-  const genres = CATEGORIES;
 
   return (
     <section
@@ -151,29 +159,11 @@ export function StorefrontHero({
             Real cloth textures, authentic foil-stamped spines, and physical page acoustics from the global library archive.
           </p>
 
-          {/* Discreet Control Bar: Genre Navigator & Carousel Toggle */}
+          {/* Discreet Control Bar: Carousel Display Controls */}
           <div
             className="anim-hero-in flex flex-wrap items-center justify-center gap-2.5 mt-6"
             style={{ animationDelay: '320ms' }}
           >
-            {/* Genre Filter Pills — horizontally scrollable when they overflow */}
-            <div className="flex items-center editorial-glass-subtle rounded-full p-1 border border-neutral-800/80 max-w-full overflow-x-auto no-scrollbar">
-              {genres.map((g) => (
-                <button
-                  key={g}
-                  onClick={() => (onCategoryChange ? onCategoryChange(g) : null)}
-                  aria-pressed={selectedCategory === g}
-                  className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium transition-all duration-200 cursor-pointer ${
-                    selectedCategory === g
-                      ? 'bg-amber-400 text-neutral-950 font-semibold shadow-sm'
-                      : 'text-neutral-400 hover:text-neutral-200'
-                  }`}
-                >
-                  {g}
-                </button>
-              ))}
-            </div>
-
             {/* Arrangement Switch: Coverflow vs Shelf */}
             <div className="hidden sm:flex items-center editorial-glass-subtle rounded-full p-1 border border-neutral-800/80 text-xs">
               <button
