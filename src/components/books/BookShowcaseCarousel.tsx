@@ -62,21 +62,14 @@ export function BookShowcaseCarousel({
   // must not re-open a reader the visitor already closed.
   // Runs after the first-book reset above so it wins when both fire together.
   const lastOpenedNonceRef = useRef(-1);
-  // The catalog hands us a fresh `books` array on every parent render, so the
-  // request must not depend on it: reading the list from a ref keeps the
-  // effect from re-running (and cancelling its own deferred open) mid-flight.
-  const booksRef = useRef(books);
   const pendingOpenRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Declared before the request effect below so the latest catalog is already
-  // in the ref when a request arrives in the same commit.
-  useEffect(() => {
-    booksRef.current = books;
-  }, [books]);
 
   useEffect(() => {
     if (!openBookRequest) return;
     if (openBookRequest.nonce === lastOpenedNonceRef.current) return;
-    const list = booksRef.current ?? [];
+    // Use `books` prop directly — the effect only runs when `openBookRequest`
+    // changes (not when `books` changes), so this captures the correct list.
+    const list = books ?? [];
     const idx = list.findIndex((b) => b.id === openBookRequest.book.id);
     if (idx < 0) return;
 
