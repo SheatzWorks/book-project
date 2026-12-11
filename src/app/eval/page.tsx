@@ -57,8 +57,16 @@ export default function EvalPage() {
         setRows(r => [...r, row]);
         allResults.push({ ...row, summary: out });
       }
+      // Download partial results after each book
+      const blob = new Blob([JSON.stringify(allResults, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `eval-results-${b.title.replace(/\s+/g, '-')}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
     }
-    // Download results as JSON
+    // Final complete download
     const blob = new Blob([JSON.stringify(allResults, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

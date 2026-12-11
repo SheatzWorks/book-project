@@ -3,7 +3,7 @@
  * one runtime; AbortSignal cancels on reader close; extractive fallback keeps the
  * feature working with zero download when the model cannot load.
  */
-import { BookSummarizer, extractiveSummary, type SummarizerProgress, type SummaryRequest } from './summarizerCore';
+import { BookSummarizer, extractiveSummary, type SummarizerProgress, type SummaryRequest, type SummarizerProgressEvent } from './summarizerCore';
 
 let engine: Promise<BookSummarizer> | null = null;
 let inFlight = false;
@@ -35,4 +35,31 @@ export async function summarizeBook(
   } finally {
     inFlight = false;
   }
+}
+
+export async function* summarizeBookStream(
+  request: SummaryRequest,
+  onProgress?: (p: SummarizerProgress) => void,
+  onPartial?: (event: SummarizerProgressEvent) => void,
+  signal?: AbortSignal
+): AsyncGenerator<string, string, void> {
+  if (!request.excerpt.trim()) throw new Error('There is nothing to summarize yet.');
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (inFlight) throw new Error('A summary is already being written — please wait for it to finish.');
+  inFlight = true;
+  try {
+    let summarizer: BookSummarizer;
+    try {
+      summarizer = await load(onProgress);
+    } catch {
+      // For streaming fallback, we can't use extractive easily, so throw
+      throw new Error('Model unavailable; extractive summary not supported in streaming mode');
+    }
+    for await (const partial of summarizer.summarizeStream(request, onProgress, onPartial, signal)) {
+      yield partial;
+    }
+  } finally {
+    inFlight = false;
+  }
+  return '';
 }

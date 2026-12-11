@@ -208,6 +208,85 @@ class KittenVoiceClient {
     this.haltPlayback();
   }
 
+  /** Streaming speak: plays audio chunks as they're synthesized (low latency). */
+  speakStream(text: string, options: SpeakOptions = {}): SpeechHandle {
+    const trimmed = text.trim();
+    const session = ++this.session;
+    let stopped = false;
+
+    const finished = (async () => {
+      if (!trimmed) return;
+      try {
+        const engine = await this.getEngine();
+        const context = this.audioContext();
+        if (context.state === 'suspended') await context.resume();
+
+        let firstChunk = true;
+        for await (const chunk of engine.synthesizeStream(trimmed, options)) {
+          if (stopped || session !== this.session) return;
+          if (chunk.length === 0) continue;
+
+          if (firstChunk) {
+            options.onPlaybackStart?.();
+            firstChunk = false;
+          }
+
+          // Play chunk immediately
+          await this.playChunk(chunk, KITTEN_SAMPLE_RATE, session);
+        }
+      } catch (error) {
+        if (stopped || (error as Error)?.name === 'AbortError') return;
+        throw error;
+      }
+    })();
+
+    return {
+      finished,
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        this.session += 1;
+        this.cancelSynthesis();
+        this.haltPlayback();
+      },
+    };
+  }
+
+  private async getEngine(): Promise<import('./kittenTts').KittenTts> {
+    const worker = this.spawnWorker();
+    if (!worker) {
+      return this.local();
+    }
+    // For streaming, we need the local engine (worker doesn't support streaming yet)
+    return this.local();
+  }
+
+  private async playChunk(chunk: Float32Array, sampleRate: number, session: number): Promise<void> {
+    const context = this.audioContext();
+    if (context.state === 'suspended') await context.resume();
+    if (session !== this.session) return;
+
+    return new Promise<void>((resolve) => {
+      const buffer = context.createBuffer(1, chunk.length, sampleRate);
+      const samples = new Float32Array(chunk.length);
+      samples.set(chunk);
+      buffer.copyToChannel(samples, 0);
+
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(context.destination);
+
+      const finish = () => {
+        if (this.source === source) this.source = null;
+        resolve();
+      };
+
+      this.source = source;
+      source.onended = finish;
+      source.start();
+    });
+  }
+
   private async synthesize(
     text: string,
     options: SpeakOptions

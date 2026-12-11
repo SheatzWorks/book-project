@@ -32,6 +32,8 @@ export interface SpeakOptions {
   /** 0.5 (slow) – 2 (fast); 1 is the model's natural pace. */
   speed?: number;
   onProgress?: (progress: VoiceProgress) => void;
+  /** Called when each audio chunk is ready for immediate playback. */
+  onChunk?: (chunk: Float32Array, index: number, total: number) => void;
   /** Fires once synthesis is finished and audio starts. */
   onPlaybackStart?: () => void;
 }

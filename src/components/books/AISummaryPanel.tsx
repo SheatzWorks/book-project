@@ -6,12 +6,15 @@
  * Two models are local: Falconsai T5 (39 MB) writes the summary, Kitten TTS
  * reads it aloud. The first run downloads the weights once; later runs are
  * instant and work offline.
+ *
+ * Streaming: summary appears chunk-by-chunk as the model generates it.
+ * TTS streaming: audio plays as soon as each chunk is synthesized.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Sparkles, Square, Volume2, X } from 'lucide-react';
+import { RefreshCw, Sparkles, Square, Volume2, X, Loader2 } from 'lucide-react';
 import type { BookItem } from '@/types/book';
-import { summarizeBook } from '@/lib/ai/summarizerClient';
-import { SUMMARIZER_LABEL, SUMMARIZER_SIZE } from '@/lib/ai/summarizerCore';
+import { summarizeBook, summarizeBookStream } from '@/lib/ai/summarizerClient';
+import { SUMMARIZER_LABEL, SUMMARIZER_SIZE, type SummarizerProgressEvent } from '@/lib/ai/summarizerCore';
 import { getKittenVoice } from '@/lib/ai/kittenClient';
 import { readSummary, writeSummary } from '@/lib/ai/summaryCache';
 import { fetchGutenbergText } from '@/lib/gutenberg';
@@ -27,13 +30,17 @@ type VoiceState = 'idle' | 'preparing' | 'speaking';
 export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [summary, setSummary] = useState('');
+  const [streamingSummary, setStreamingSummary] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [download, setDownload] = useState<{ label: string; percent: number | null } | null>(null);
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
   const [voiceProgress, setVoiceProgress] = useState<{ stage: string; loaded: number; total: number } | null>(null);
+  const [ttsStreaming, setTtsStreaming] = useState(false);
 
   const mounted = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
+  const streamingAbortRef = useRef<AbortController | null>(null);
 
   // Load cached summary on book change
   useEffect(() => {
@@ -46,20 +53,23 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       setPhase(cached ? 'done' : 'idle');
       setError(null);
       setDownload(null);
+      setStreamingSummary('');
+      setIsStreaming(false);
     }, 0);
 
     return () => {
       clearTimeout(timer);
       mounted.current = false;
       abortRef.current?.abort();
+      streamingAbortRef.current?.abort();
       getKittenVoice().stop();
     };
   }, [book.id]);
 
   // Warm the TTS model once a summary exists so the first Listen isn't a cold start
   useEffect(() => {
-    if (phase === 'done') void getKittenVoice().preload();
-  }, [phase]);
+    if (phase === 'done' || isStreaming) void getKittenVoice().preload();
+  }, [phase, isStreaming]);
 
   const busy = phase === 'preparing' || phase === 'generating';
 
@@ -70,12 +80,18 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    streamingAbortRef.current?.abort();
+    const streamController = new AbortController();
+    streamingAbortRef.current = streamController;
+
     getKittenVoice().stop();
     setVoiceState('idle');
     setError(null);
     setDownload(null);
     setSummary('');
+    setStreamingSummary('');
     setPhase('preparing');
+    setIsStreaming(false);
 
     try {
       // Every book has a Gutenberg id → fetch full text
@@ -84,8 +100,11 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       if (!raw) throw new Error('The full text could not be downloaded.');
 
       setPhase('generating');
+      setIsStreaming(true);
 
-      const text = await summarizeBook(
+      // Streaming summary generation
+      let finalSummary = '';
+      for await (const partial of summarizeBookStream(
         { title: book.title, author: book.author, excerpt: raw },
         (progress) => {
           if (!mounted.current) return;
@@ -107,20 +126,29 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
             });
           }
         },
-        controller.signal
-      );
+        (event) => {
+          if (!mounted.current) return;
+          setStreamingSummary(event.cumulativeText);
+        },
+        streamController.signal
+      )) {
+        finalSummary = partial;
+      }
 
       if (!mounted.current) return;
-      if (!text) throw new Error('The model returned an empty summary. Try again.');
+      if (!finalSummary) throw new Error('The model returned an empty summary. Try again.');
 
-      writeSummary(book.id, text);
-      setSummary(text);
+      writeSummary(book.id, finalSummary);
+      setSummary(finalSummary);
+      setStreamingSummary('');
       setPhase('done');
+      setIsStreaming(false);
     } catch (err) {
       if (!mounted.current) return;
       if ((err as Error)?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'The summary could not be generated.');
       setPhase('error');
+      setIsStreaming(false);
     } finally {
       if (mounted.current) setDownload(null);
     }
@@ -133,14 +161,17 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       client.stop();
       setVoiceState('idle');
       setVoiceProgress(null);
+      setTtsStreaming(false);
       return;
     }
-    if (!summary) return;
+    const textToSpeak = streamingSummary || summary;
+    if (!textToSpeak) return;
 
     setVoiceProgress(null);
     setVoiceState('preparing');
+    setTtsStreaming(true);
 
-    const handle = client.speak(summary, {
+    const handle = client.speakStream(textToSpeak, {
       onProgress: (progress) => {
         if (mounted.current) setVoiceProgress(progress);
       },
@@ -159,9 +190,10 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       if (mounted.current) {
         setVoiceState('idle');
         setVoiceProgress(null);
+        setTtsStreaming(false);
       }
     }
-  }, [summary, voiceState]);
+  }, [summary, streamingSummary, voiceState]);
 
   const downloadDetail = download?.percent != null ? `${download.percent}%` : null;
   const voiceLabel =
@@ -172,6 +204,8 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       : voiceState === 'speaking'
         ? 'Stop'
         : 'Listen';
+
+  const displayText = isStreaming && streamingSummary ? streamingSummary : summary;
 
   return (
     <section
@@ -250,10 +284,18 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
           </div>
         )}
 
-        {summary && (
-          <p className="whitespace-pre-line font-serif text-[13px] leading-relaxed text-[#2e261a]">
-            {summary}
-          </p>
+        {displayText && (
+          <div className="relative">
+            <p className="whitespace-pre-line font-serif text-[13px] leading-relaxed text-[#2e261a]">
+              {displayText}
+            </p>
+            {isStreaming && (
+              <div className="absolute bottom-0 right-0 flex items-center gap-1 px-2 py-1 text-[10px] text-amber-700 bg-amber-50/80 rounded-tl-lg">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Streaming…
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -275,7 +317,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
 
         <button
           onClick={handleVoice}
-          disabled={!summary}
+          disabled={!displayText}
           className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-700/60 bg-black/5 px-3 py-1.5 text-xs font-medium text-neutral-300 transition-all hover:bg-black/10 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
           title={voiceState === 'idle' ? 'Read the summary aloud' : 'Stop the voice'}
         >
@@ -285,6 +327,9 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
             <Square className="h-3.5 w-3.5 text-amber-700" />
           )}
           <span>{voiceLabel}</span>
+          {ttsStreaming && (
+            <Loader2 className="h-3 w-3 animate-spin text-amber-700" />
+          )}
         </button>
       </div>
 

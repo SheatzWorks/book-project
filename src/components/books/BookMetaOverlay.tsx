@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { BookItem } from '@/types/book';
 import { prefetchBookPages } from '@/lib/useGutenbergPages';
+import { getKittenVoice } from '@/lib/ai/kittenClient';
 import {
   BookOpen,
   ChevronLeft,
@@ -16,6 +17,9 @@ import {
   Check,
   Search,
   Sparkles,
+  Mic,
+  MicOff,
+  Loader2,
 } from 'lucide-react';
 import { AISummaryPanel } from '@/components/books/AISummaryPanel';
 
@@ -78,8 +82,11 @@ export function BookMetaOverlay({
   const [showSummary, setShowSummary] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [ttsState, setTtsState] = useState<'idle' | 'preparing' | 'speaking'>('idle');
+  const [ttsProgress, setTtsProgress] = useState<{ stage: string; loaded: number; total: number } | null>(null);
   const shareTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ttsAbortRef = React.useRef<AbortController | null>(null);
 
   useEffect(
     () => () => {
@@ -105,8 +112,61 @@ export function BookMetaOverlay({
       ? currentSpread >= totalPages - 1
       : currentSpread >= totalPages - 2;
 
-    // A link back to this volume, and to the page being read.
-    const handleShare = async () => {
+    // Read aloud full book (streams from current page)
+    const handleReadAloud = useCallback(async () => {
+      const client = getKittenVoice();
+      const openBook = readingBook ?? activeBook;
+      
+      if (ttsState !== 'idle') {
+        client.stop();
+        setTtsState('idle');
+        setTtsProgress(null);
+        return;
+      }
+      
+      if (!openBook.gutenbergId) return;
+      
+      try {
+        const response = await fetch(`/api/gutenberg?id=${openBook.gutenbergId}`);
+        const data = await response.json();
+        if (!data.text) throw new Error('Could not fetch full text');
+        
+        const fullText = data.text;
+        // Find current page position in text
+        const pages = fullText.split('\n\n'); // rough split
+        const currentPageText = pages.slice(currentSpread).join('\n\n');
+        
+        setTtsProgress(null);
+        setTtsState('preparing');
+        
+        const abortController = new AbortController();
+        ttsAbortRef.current = abortController;
+        
+        const handle = client.speakStream(currentPageText, {
+          onProgress: (progress) => {
+            setTtsProgress(progress);
+          },
+          onPlaybackStart: () => {
+            setTtsState('speaking');
+          },
+        });
+        
+        try {
+          await handle.finished;
+        } catch (err) {
+          if ((err as Error)?.name !== 'AbortError') {
+            console.error('TTS error:', err);
+          }
+        } finally {
+          setTtsState('idle');
+          setTtsProgress(null);
+        }
+      } catch (err) {
+        console.error('Read aloud error:', err);
+        setTtsState('idle');
+        setTtsProgress(null);
+      }
+    }, [activeBook, readingBook, currentSpread, ttsState]);
       const id = openBook.gutenbergId ? `pg-${openBook.gutenbergId}` : openBook.id;
       const url = new URL(`${window.location.origin}${window.location.pathname}`);
       url.searchParams.set('book', id);
@@ -179,6 +239,29 @@ export function BookMetaOverlay({
               <Sparkles className="w-3.5 h-3.5 text-amber-600" />
               <span className="hidden sm:inline">Summary</span>
             </button>
+
+            {/* Read aloud full book */}
+            {readingBook?.gutenbergId && (
+              <button
+                onClick={handleReadAloud}
+                aria-expanded={ttsState !== 'idle'}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all active:scale-95 cursor-pointer ${
+                  ttsState !== 'idle'
+                    ? 'bg-amber-500/20 border-amber-600/40 text-amber-800'
+                    : 'bg-black/5 hover:bg-black/10 border-neutral-700/60 text-neutral-300 hover:text-amber-700'
+                }`}
+                title={ttsState === 'idle' ? 'Read this book aloud (streams from current page)' : 'Stop reading aloud'}
+              >
+                {ttsState === 'idle' ? (
+                  <Mic className="w-3.5 h-3.5 text-amber-600" />
+                ) : (
+                  <MicOff className="w-3.5 w-3.5 text-amber-600" />
+                )}
+                <span className="hidden sm:inline">
+                  {ttsState === 'idle' ? 'Read Aloud' : 'Stop'}
+                </span>
+              </button>
+            }
 
             {/* Copyable link back to this volume and page */}
             <button

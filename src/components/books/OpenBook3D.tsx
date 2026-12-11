@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState, useMemo, useEffect } from 'react';
+import React, { useRef, useState, useMemo, useEffect, useCallback } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { BookItem } from '@/types/book';
@@ -16,6 +16,7 @@ import { playPageFlipSound } from './sound';
 
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
 import { loadReadingPosition, saveReadingPosition } from '@/lib/readingProgress';
+import { getKittenVoice } from '@/lib/ai/kittenClient';
 
 interface OpenBook3DProps {
   book: BookItem;

@@ -207,4 +207,55 @@ export class KittenTts {
     options.onProgress?.({ stage: 'speak', loaded: chunks.length, total: chunks.length });
     return joinChunks(parts);
   }
+
+  /** Streaming synthesis: yields audio chunks as they're generated for immediate playback. */
+  async *synthesizeStream(text: string, options: SpeakOptions = {}): AsyncGenerator<Float32Array, void, void> {
+    const voice = options.voice ?? 'expr-voice-3-f';
+    const speed = Math.min(2, Math.max(0.5, options.speed ?? 1));
+    const chunks = splitForSpeech(text);
+    if (chunks.length === 0) return;
+
+    const style = await loadVoice(voice);
+    const tokenize = this.tokenizer as unknown as Callable;
+    const run = this.model as unknown as Callable;
+
+    for (let index = 0; index < chunks.length; index += 1) {
+      options.onProgress?.({ stage: 'speak', loaded: index, total: chunks.length });
+      options.onChunk?.(new Float32Array(0), index, chunks.length); // signal chunk start
+
+      let phones: string[] = [];
+      try {
+        phones = await phonemize(chunks[index], 'en-us');
+      } catch {
+        phones = [chunks[index]];
+      }
+      const input = phones.join(' ').trim();
+      if (!input) continue;
+
+      const encoded = await tokenize(input, { truncation: true });
+      const inputIds = encoded.input_ids;
+      if (!inputIds) continue;
+
+      const output = await run({
+        input_ids: inputIds,
+        style: new Tensor('float32', style, [1, 256]),
+        speed: new Tensor('float32', [speed], [1]),
+      });
+
+      const waveform = output.waveform as Tensor | undefined;
+      if (!waveform || !(waveform.data instanceof Float32Array)) continue;
+
+      const raw = waveform.data;
+      const start = Math.min(EDGE_TRIM, Math.floor(raw.length / 4));
+      const end = Math.max(start, raw.length - EDGE_TRIM);
+      if (end > start) {
+        const chunk = raw.slice(start, end);
+        options.onChunk?.(chunk, index, chunks.length);
+        yield chunk;
+      }
+    }
+
+    options.onProgress?.({ stage: 'speak', loaded: chunks.length, total: chunks.length });
+    options.onChunk?.(new Float32Array(0), chunks.length, chunks.length); // signal complete
+  }
 }

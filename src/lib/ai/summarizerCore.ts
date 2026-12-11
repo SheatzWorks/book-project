@@ -51,6 +51,14 @@ export interface SummarizerProgress {
   total: number;
 }
 
+export interface SummarizerProgressEvent {
+  type: 'passage' | 'complete' | 'fold';
+  index: number;
+  total: number;
+  text: string;
+  cumulativeText: string;
+}
+
 export interface SummaryRequest {
   title: string;
   author?: string;
@@ -198,5 +206,75 @@ export class BookSummarizer {
       if (text) folded.push(text);
     }
     return dedupeSentences(folded.join(' ')) || notes;
+  }
+
+  async *summarizeStream(
+    request: SummaryRequest,
+    onProgress?: (p: SummarizerProgress) => void,
+    onPartial?: (event: SummarizerProgressEvent) => void,
+    signal?: AbortSignal
+  ): AsyncGenerator<string, string, void> {
+    const excerpt = request.excerpt.replace(/\s+/g, ' ').trim();
+    if (!excerpt) throw new Error('There is nothing to summarize yet.');
+    let passages = splitPassages(excerpt, PASSAGE_CHARS);
+    if (passages.length > MAX_PASSAGES) {
+      console.warn(`Summarizer: ${passages.length} passages exceed ceiling ${MAX_PASSAGES}; truncating.`);
+      passages = passages.slice(0, MAX_PASSAGES);
+    }
+    const partials: string[] = [];
+    let cumulative = '';
+    
+    for (let i = 0; i < passages.length; i++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      onProgress?.({ stage: 'writing', loaded: i, total: passages.length + 1 });
+      const summary = await this.generate(passages[i], 72, signal);
+      if (summary) {
+        partials.push(summary);
+        cumulative = dedupeSentences(partials.join(' '));
+        onPartial?.({
+          type: 'passage',
+          index: i,
+          total: passages.length,
+          text: summary,
+          cumulativeText: cumulative,
+        });
+        yield cumulative;
+      }
+    }
+    if (partials.length === 0) return '';
+    onProgress?.({ stage: 'writing', loaded: passages.length, total: passages.length + 1 });
+    
+    const notes = dedupeSentences(partials.join(' '));
+    if (partials.length === 1) return notes;
+    if (notes.length <= PASSAGE_CEILING) {
+      const folded = await this.generate(notes, 110, signal);
+      if (folded) {
+        onPartial?.({
+          type: 'fold',
+          index: passages.length,
+          total: passages.length,
+          text: folded,
+          cumulativeText: folded,
+        });
+        yield folded;
+      }
+      return folded || notes;
+    }
+    const halves = splitPassages(notes, PASSAGE_CHARS);
+    const folded: string[] = [];
+    for (const half of halves) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const text = await this.generate(half, 72, signal);
+      if (text) folded.push(text);
+    }
+    const final = dedupeSentences(folded.join(' ')) || notes;
+    onPartial?.({
+      type: 'complete',
+      index: passages.length,
+      total: passages.length,
+      text: final,
+      cumulativeText: final,
+    });
+    return final;
   }
 }
