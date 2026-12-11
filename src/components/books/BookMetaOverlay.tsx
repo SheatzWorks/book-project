@@ -96,6 +96,62 @@ export function BookMetaOverlay({
     []
   );
 
+  // Read aloud full book (streams from current page)
+  const handleReadAloud = useCallback(async () => {
+    const client = getKittenVoice();
+    const openBook = readingBook ?? activeBook;
+    
+    if (ttsState !== 'idle') {
+      client.stop();
+      setTtsState('idle');
+      setTtsProgress(null);
+      return;
+    }
+    
+    if (!openBook.gutenbergId) return;
+    
+    try {
+      const response = await fetch(`/api/gutenberg?id=${openBook.gutenbergId}`);
+      const data = await response.json();
+      if (!data.text) throw new Error('Could not fetch full text');
+      
+      const fullText = data.text;
+      // Find current page position in text
+      const pages = fullText.split('\n\n'); // rough split
+      const currentPageText = pages.slice(currentSpread).join('\n\n');
+      
+      setTtsProgress(null);
+      setTtsState('preparing');
+      
+      const abortController = new AbortController();
+      ttsAbortRef.current = abortController;
+      
+      const handle = client.speakStream(currentPageText, {
+        onProgress: (progress) => {
+          setTtsProgress(progress);
+        },
+        onPlaybackStart: () => {
+          setTtsState('speaking');
+        },
+      });
+      
+      try {
+        await handle.finished;
+      } catch (err) {
+        if ((err as Error)?.name !== 'AbortError') {
+          console.error('TTS error:', err);
+        }
+      } finally {
+        setTtsState('idle');
+        setTtsProgress(null);
+      }
+    } catch (err) {
+      console.error('Read aloud error:', err);
+      setTtsState('idle');
+      setTtsProgress(null);
+    }
+  }, [activeBook, readingBook, currentSpread, ttsState]);
+
   // If in 3D Reading Mode, show the sleek floating Reading Bar
   if (isReadingIn3D) {
     // The carousel can drift onto another volume (auto-rotate) while a book is
@@ -112,61 +168,8 @@ export function BookMetaOverlay({
       ? currentSpread >= totalPages - 1
       : currentSpread >= totalPages - 2;
 
-    // Read aloud full book (streams from current page)
-    const handleReadAloud = useCallback(async () => {
-      const client = getKittenVoice();
-      const openBook = readingBook ?? activeBook;
-      
-      if (ttsState !== 'idle') {
-        client.stop();
-        setTtsState('idle');
-        setTtsProgress(null);
-        return;
-      }
-      
-      if (!openBook.gutenbergId) return;
-      
-      try {
-        const response = await fetch(`/api/gutenberg?id=${openBook.gutenbergId}`);
-        const data = await response.json();
-        if (!data.text) throw new Error('Could not fetch full text');
-        
-        const fullText = data.text;
-        // Find current page position in text
-        const pages = fullText.split('\n\n'); // rough split
-        const currentPageText = pages.slice(currentSpread).join('\n\n');
-        
-        setTtsProgress(null);
-        setTtsState('preparing');
-        
-        const abortController = new AbortController();
-        ttsAbortRef.current = abortController;
-        
-        const handle = client.speakStream(currentPageText, {
-          onProgress: (progress) => {
-            setTtsProgress(progress);
-          },
-          onPlaybackStart: () => {
-            setTtsState('speaking');
-          },
-        });
-        
-        try {
-          await handle.finished;
-        } catch (err) {
-          if ((err as Error)?.name !== 'AbortError') {
-            console.error('TTS error:', err);
-          }
-        } finally {
-          setTtsState('idle');
-          setTtsProgress(null);
-        }
-      } catch (err) {
-        console.error('Read aloud error:', err);
-        setTtsState('idle');
-        setTtsProgress(null);
-      }
-    }, [activeBook, readingBook, currentSpread, ttsState]);
+    // A link back to this volume, and to the page being read.
+    const handleShare = async () => {
       const id = openBook.gutenbergId ? `pg-${openBook.gutenbergId}` : openBook.id;
       const url = new URL(`${window.location.origin}${window.location.pathname}`);
       url.searchParams.set('book', id);
@@ -198,13 +201,9 @@ export function BookMetaOverlay({
       shareTimerRef.current = setTimeout(() => setShareState('idle'), 2000);
     };
 
-    // Search runs on the already-paginated text, so it never waits on a fetch;
-    // typing is debounced to keep long volumes smooth.
-    const handleQueryChange = (value: string) => {
-      setSearchQuery(value);
-      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-      searchTimerRef.current = setTimeout(() => onSearch?.(value), 200);
-    };
+    const handleNextSpread = useCallback(() => onNextSpread?.(), [onNextSpread]);
+    const handlePrevSpread = useCallback(() => onPrevSpread?.(), [onPrevSpread]);
+    const handleSearch = useCallback((query: string) => onSearch?.(query), [onSearch]);
 
     return (
       <div className="absolute inset-0 pointer-events-none z-30 flex flex-col justify-between p-4 sm:p-6">
@@ -261,7 +260,7 @@ export function BookMetaOverlay({
                   {ttsState === 'idle' ? 'Read Aloud' : 'Stop'}
                 </span>
               </button>
-            }
+            )}
 
             {/* Copyable link back to this volume and page */}
             <button
@@ -367,7 +366,11 @@ export function BookMetaOverlay({
                 <input
                   autoFocus
                   value={searchQuery}
-                  onChange={(e) => handleQueryChange(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                    searchTimerRef.current = setTimeout(() => onSearch?.(e.target.value), 200);
+                  }}
                   placeholder="Search inside this book…"
                   aria-label="Search inside this book"
                   className="flex-1 min-w-0 bg-transparent text-xs font-serif text-[#2e261a] placeholder:text-neutral-500 outline-none"
@@ -468,90 +471,170 @@ export function BookMetaOverlay({
             </div>
           </div>
         </div>
+
+        {/* Progress scrubber */}
+        <div className="w-full h-1.5 bg-neutral-800/60 rounded-full overflow-hidden cursor-pointer"
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const percent = (e.clientX - rect.left) / rect.width;
+            const targetSpread = Math.min(totalSpreads - 1, Math.max(0, Math.floor(percent * totalSpreads)));
+            onJumpToPage?.(targetSpread * (singlePage ? 1 : 2));
+          }}
+        >
+          <div
+            className="h-full bg-amber-500 transition-all duration-100"
+            style={{ width: `${Math.min(100, ((currentSpread + 1) / totalSpreads) * 100)}%` }}
+          />
+        </div>
+
+        {/* TTS progress indicator */}
+        {ttsState === 'preparing' && (
+          <div className="flex items-center gap-2 text-xs text-neutral-600">
+            <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
+            Preparing voice…
+          </div>
+        )}
+        {ttsState === 'speaking' && ttsProgress && (
+          <div className="flex items-center gap-2 text-xs text-neutral-600">
+            <span>{ttsProgress.stage === 'speak' && ttsProgress.total > 0
+              ? `Speaking ${Math.min(ttsProgress.loaded + 1, ttsProgress.total)}/${ttsProgress.total}`
+              : 'Speaking…'}</span>
+          </div>
+        )}
       </div>
     );
   }
 
+  // Carousel/non-reading mode
+  const handleShare = async () => {
+    const id = activeBook.gutenbergId ? `pg-${activeBook.gutenbergId}` : activeBook.id;
+    const url = new URL(`${window.location.origin}${window.location.pathname}`);
+    url.searchParams.set('book', id);
+    const href = url.toString();
+
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(href);
+      ok = true;
+    } catch {
+      try {
+        const area = document.createElement('textarea');
+        area.value = href;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(area);
+      } catch {
+        ok = false;
+      }
+    }
+
+    setShareState(ok ? 'copied' : 'failed');
+    if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = setTimeout(() => setShareState('idle'), 2000);
+  };
+
+  const handleSearch = useCallback((query: string) => onSearch?.(query), [onSearch]);
+
   return (
-    <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-between">
-      {/* Floating Side Chevron Controls for Navigation */}
-      <div className="pointer-events-none absolute inset-y-0 inset-x-2 sm:inset-x-6 flex items-center justify-between">
-        <button
-          onClick={() => onActiveIndexChange(((activeIndex - 1) % booksCount + booksCount) % booksCount)}
-          className="pointer-events-auto p-2.5 sm:p-3 rounded-full bg-neutral-900/70 hover:bg-neutral-800/90 active:scale-95 text-neutral-400 hover:text-amber-200 transition-all duration-200 cursor-pointer border border-white/5 backdrop-blur-md shadow-lg group"
-          aria-label="Previous Book"
-        >
-          <ChevronLeft className="w-5 h-5 group-hover:-translate-x-0.5 transition-transform" />
-        </button>
-
-        <button
-          onClick={() => onActiveIndexChange((activeIndex + 1) % booksCount)}
-          className="pointer-events-auto p-2.5 sm:p-3 rounded-full bg-neutral-900/70 hover:bg-neutral-800/90 active:scale-95 text-neutral-400 hover:text-amber-200 transition-all duration-200 cursor-pointer border border-white/5 backdrop-blur-md shadow-lg group"
-          aria-label="Next Book"
-        >
-          <ChevronRight className="w-5 h-5 group-hover:translate-x-0.5 transition-transform" />
-        </button>
-      </div>
-
-      <div className="flex-1" />
-
-      {/* Minimalist Archival Status Bar with 3D & PDF Dual Formats */}
-      <div className="pointer-events-auto w-full px-4 pb-3 flex flex-col items-center gap-2 select-none">
-        <div className="inline-flex items-center gap-2 sm:gap-3 px-4 py-2 rounded-full editorial-glass-subtle border border-neutral-800/70 backdrop-blur-xl shadow-xl transition-all duration-300">
-          <button
-            onClick={() => onOpen3DReader?.(activeBook)}
-            className="flex items-center gap-2 text-xs font-serif text-[#2e261a] hover:text-amber-700 transition-colors cursor-pointer"
-          >
-            <span className="font-semibold text-amber-800">{activeBook.title}</span>
-            <span className="text-neutral-500 font-sans hidden sm:inline">by {activeBook.author}</span>
-            {activeBook.publishedYear && (
-              <span className="text-[11px] font-mono text-neutral-500 hidden md:inline">({activeBook.publishedYear})</span>
-            )}
-          </button>
-
-          <span className="w-1 h-1 rounded-full bg-neutral-600" />
-
-          {/* Format 1: 3D Volume */}
-          <button
-            onPointerEnter={() => prefetchBookPages(activeBook)}
-            onClick={() => onOpen3DReader?.(activeBook)}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-600/30 text-[11px] font-medium text-amber-700 transition-all cursor-pointer"
-            title="Read in interactive 3D book format"
-          >
-            <BookOpen className="w-3 h-3" />
-            <span>Open in 3D</span>
-          </button>
-
-          {/* Format 2: PDF Document */}
-          {onOpenPdfReader && (
-            <button
-              onClick={() => onOpenPdfReader(activeBook)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-[11px] font-medium text-red-700 transition-all cursor-pointer"
-              title="Read in PDF document format"
-            >
-              <FileText className="w-3 h-3 text-red-600" />
-              <span>Read PDF</span>
-            </button>
-          )}
+    <div className="pointer-events-auto flex max-h-[min(70vh,32rem)] w-full flex-col gap-3 overflow-y-auto rounded-2xl editorial-glass border border-neutral-800/70 p-4 shadow-2xl">
+      {/* On-device summary drawer */}
+      {showSummary && (
+        <div className="pointer-events-none absolute right-4 top-20 z-40 w-[min(92vw,25rem)] sm:right-6 sm:top-24">
+          <AISummaryPanel book={activeBook} onClose={() => setShowSummary(false)} />
         </div>
+      )}
 
-        {/* Minimal pagination dots */}
-        <div className="flex items-center gap-1.5 opacity-60 hover:opacity-100 transition-opacity">
-          {Array.from({ length: Math.min(booksCount, 16) }).map((_, i) => (
+      {/* Carousel Controls */}
+      <div className="flex flex-col gap-3">
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/15 text-amber-700">
+              <BookOpen className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h4 className="truncate font-serif text-sm font-medium text-[#2e261a]">
+                {activeBook.title}
+              </h4>
+              <p className="truncate text-xs text-neutral-400 font-sans">
+                {activeBook.author} {activeBook.publishedYear ? `(${activeBook.publishedYear})` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* On-device summary + spoken reading */}
             <button
-              key={i}
-              onClick={() => onActiveIndexChange(i)}
-              className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer ${
-                i === activeIndex
-                  ? 'w-5 bg-amber-400'
-                  : 'w-1.5 bg-neutral-700 hover:bg-neutral-500'
+              onClick={() => setShowSummary((open) => !open)}
+              aria-expanded={showSummary}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all active:scale-95 cursor-pointer ${
+                showSummary
+                  ? 'bg-amber-500/20 border-amber-600/40 text-amber-800'
+                  : 'bg-black/5 hover:bg-black/10 border-neutral-700/60 text-neutral-300 hover:text-amber-700'
               }`}
-              aria-label={`Jump to volume ${i + 1}`}
-              aria-current={i === activeIndex ? 'true' : undefined}
-            />
-          ))}
+              title="Summarize this book on this device"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+              <span className="hidden sm:inline">Summary</span>
+            </button>
+
+            {/* Copyable link back to this volume and page */}
+            <button
+              onClick={handleShare}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/5 hover:bg-black/10 active:scale-95 border border-neutral-700/60 text-xs font-medium text-neutral-300 hover:text-amber-700 transition-all cursor-pointer"
+              title="Copy a link to this book and page"
+              aria-label="Copy a link to this book and page"
+            >
+              {shareState === 'copied' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Link2 className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {shareState === 'copied' ? 'Link copied' : shareState === 'failed' ? 'Copy failed' : 'Share'}
+              </span>
+            </button>
+
+            {/* Format Switcher: Jump to PDF Mode */}
+            {onOpenPdfReader && (
+              <button
+                onPointerEnter={() => prefetchBookPages(activeBook)}
+                onClick={() => {
+                  onOpenPdfReader(activeBook);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/5 hover:bg-black/10 active:scale-95 border border-neutral-700/60 text-xs font-medium text-neutral-300 hover:text-red-700 transition-all cursor-pointer"
+                title="Switch to PDF Document Format"
+              >
+                <FileText className="w-3.5 h-3.5 text-red-600" />
+                <span className="hidden sm:inline">Switch to PDF</span>
+                <span className="sm:hidden">PDF</span>
+              </button>
+            )}
+
+            {onToggleSound && (
+              <button
+                onClick={onToggleSound}
+                className="p-2 rounded-xl bg-black/5 hover:bg-black/10 active:scale-95 border border-neutral-700/60 text-neutral-300 transition-all cursor-pointer"
+                title={soundEnabled ? 'Mute page turn acoustics' : 'Enable page turn acoustics'}
+                aria-label={soundEnabled ? 'Mute page turn acoustics' : 'Enable page turn acoustics'}
+              >
+                {soundEnabled ? <Volume2 className="w-4 h-4 text-amber-700" /> : <VolumeX className="w-4 h-4 text-neutral-500" />}
+              </button>
+            )}
+
+            <button
+              onClick={onClose3DReader}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-neutral-800/80 hover:bg-neutral-700 active:scale-95 text-xs font-semibold text-neutral-200 transition-all cursor-pointer border border-neutral-700/60"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Return</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
-  );
-}
+    );
+  }
