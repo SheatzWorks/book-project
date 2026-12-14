@@ -137,7 +137,7 @@ export function useGutenbergPages(book: BookItem | null): {
     return loadingPages();
   }, [book, realPages, failed]);
 
-  const realPending = Boolean(book && book.gutenbergId && !pageCache.has(book.id) && !failed[book.id]);
+  const realPending = Boolean(book && book.gutenbergId && !pageCache.has(book.id) && !failed[book.id] && !failedIds.has(book.id));
 
   return { pages, realPending };
 }

@@ -110,6 +110,12 @@ export default function HomePage() {
   // Size of the open-source (Project Gutenberg) library, learned from /api/canon.
   const [canonTotal, setCanonTotal] = useState(0);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const toastTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const showToast = (message: string, ms = 3000) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMessage(null), ms);
+  };
   // "Read 3D" requests: book to surface in the hero carousel + nonce so
   // requesting the same book twice still triggers a fresh selection.
   const [openBookRequest, setOpenBookRequest] = useState<{
@@ -127,7 +133,8 @@ export default function HomePage() {
       try {
         const stored = localStorage.getItem('bibliotheca_my_bookshelf');
         if (stored) {
-          setBookshelf(JSON.parse(stored));
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) setBookshelf(parsed.filter((b) => b && typeof b.id === 'string' && typeof b.title === 'string'));
         }
       } catch (err) {
         console.error('Failed to load bookshelf from storage:', err);
@@ -376,8 +383,7 @@ export default function HomePage() {
     const open = (book: BookItem) => {
       if (cancelled) return;
       handleOpen3DVolume(book, targetPage);
-      setToastMessage(`Opening “${book.title}” from your link.`);
-      setTimeout(() => setToastMessage(null), 3000);
+      showToast(`Opening “${book.title}” from your link.`);
     };
 
     const local = REAL_CURATED_BOOKS.find(
@@ -414,8 +420,7 @@ export default function HomePage() {
     if (typeof window !== 'undefined') {
       localStorage.setItem('bibliotheca_my_bookshelf', JSON.stringify(updated));
     }
-    setToastMessage('Volume removed from your bookshelf.');
-    setTimeout(() => setToastMessage(null), 2500);
+    showToast('Volume removed from your bookshelf.', 2500);
   };
 
   const handleAddedToLibrary = (book: BookItem) => {
@@ -427,8 +432,7 @@ export default function HomePage() {
       }
       return updated;
     });
-    setToastMessage(`"${book.title}" added to your personal bookshelf!`);
-    setTimeout(() => setToastMessage(null), 3500);
+    showToast(`"${book.title}" added to your personal bookshelf!`, 3500);
   };
 
   const handleRandomVolume = () => {
@@ -436,8 +440,7 @@ export default function HomePage() {
     if (pool.length === 0) return;
     const chosen = pool[Math.floor(Math.random() * pool.length)];
     handleOpenPdf(chosen);
-    setToastMessage(`Opening archival volume: "${chosen.title}" by ${chosen.author}`);
-    setTimeout(() => setToastMessage(null), 3500);
+    showToast(`Opening archival volume: "${chosen.title}" by ${chosen.author}`, 3500);
   };
 
   const handleResetFilters = () => {

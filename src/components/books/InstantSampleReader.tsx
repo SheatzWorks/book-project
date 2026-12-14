@@ -346,7 +346,7 @@ export function InstantSampleReader({
             </div>
 
             {/* End of sample CTA */}
-            {currentPage === totalPages - 1 && (
+            {totalPages > 1 && currentPage === totalPages - 1 && (
               <div className="mt-12 p-6 rounded-2xl border border-neutral-700/40 bg-black/5 dark:bg-white/5 text-center space-y-3">
                 <h4 className="font-serif font-semibold text-lg">
                   {book.gutenbergId

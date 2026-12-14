@@ -391,11 +391,7 @@ export function PdfDocumentReader({
         >
           {/* Zoom Wrapper */}
           <div
-            style={{
-              transform: `scale(${zoomLevel / 100})`,
-              transformOrigin: 'center center',
-              transition: 'transform 0.15s ease-out',
-            }}
+            style={{ zoom: zoomLevel / 100 }}
             className={`flex items-start justify-center gap-4 max-w-full ${
               viewMode === 'double' ? 'flex-row' : 'flex-col items-center'
             }`}

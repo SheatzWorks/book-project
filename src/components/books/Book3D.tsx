@@ -325,6 +325,7 @@ export function Book3D({
       ref={groupRef}
       onClick={(e) => {
         e.stopPropagation();
+        if (e.delta > 4) return; // a carousel drag-release is not a tap
         onClick();
       }}
       onPointerOver={handlePointerOver}

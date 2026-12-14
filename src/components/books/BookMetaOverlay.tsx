@@ -152,6 +152,10 @@ export function BookMetaOverlay({
     }
   }, [activeBook, readingBook, currentSpread, ttsState]);
 
+  const handleNextSpread = useCallback(() => onNextSpread?.(), [onNextSpread]);
+  const handlePrevSpread = useCallback(() => onPrevSpread?.(), [onPrevSpread]);
+  const handleSearch = useCallback((query: string) => onSearch?.(query), [onSearch]);
+
   // If in 3D Reading Mode, show the sleek floating Reading Bar
   if (isReadingIn3D) {
     // The carousel can drift onto another volume (auto-rotate) while a book is
@@ -201,9 +205,6 @@ export function BookMetaOverlay({
       shareTimerRef.current = setTimeout(() => setShareState('idle'), 2000);
     };
 
-    const handleNextSpread = useCallback(() => onNextSpread?.(), [onNextSpread]);
-    const handlePrevSpread = useCallback(() => onPrevSpread?.(), [onPrevSpread]);
-    const handleSearch = useCallback((query: string) => onSearch?.(query), [onSearch]);
 
     return (
       <div className="absolute inset-0 pointer-events-none z-30 flex flex-col justify-between p-4 sm:p-6">
@@ -536,7 +537,6 @@ export function BookMetaOverlay({
     shareTimerRef.current = setTimeout(() => setShareState('idle'), 2000);
   };
 
-  const handleSearch = useCallback((query: string) => onSearch?.(query), [onSearch]);
 
   return (
     <div className="pointer-events-auto flex max-h-[min(70vh,32rem)] w-full flex-col gap-3 overflow-y-auto rounded-2xl editorial-glass border border-neutral-800/70 p-4 shadow-2xl">

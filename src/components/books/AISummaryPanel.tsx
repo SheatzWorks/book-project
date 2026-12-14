@@ -278,7 +278,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
           </div>
         )}
 
-        {phase === 'error' && (
+        {error && (
           <div className="flex items-start gap-2 rounded-xl border border-red-600/20 bg-red-500/5 px-3 py-2">
             <p className="text-[11px] leading-relaxed text-red-800">{error}</p>
           </div>

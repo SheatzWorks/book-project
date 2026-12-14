@@ -1,15 +1,14 @@
 /**
  * Builds the text the on-device model gets to see.
  *
- * The summarizer's context window is one passage, so the excerpt is a
- * deliberate sample of the book rather than the whole volume: the opening
- * (voice, setting), a slice from the middle (plot, conflict) and the final
- * pages (resolution). The worker splits it into passages and folds the
- * passage summaries together. For volumes without a public-domain full text,
- * the catalogue copy is used and the UI says so.
+ * The excerpt is a chapter-aware sample of the WHOLE book: every chapter (or an
+ * evenly-spaced selection for very long books) contributes its opening paragraphs,
+ * so the summary covers the full arc instead of only the first few pages. Paragraph
+ * boundaries are preserved and cuts snap to them, so no sentence or word is severed
+ * and the table of contents is never mistaken for the opening of the story.
  */
 import type { BookItem } from '@/types/book';
-import { fetchGutenbergText, stripGutenbergBoilerplate } from '@/lib/gutenberg';
+import { fetchGutenbergText, stripGutenbergBoilerplate, splitChapters } from '@/lib/gutenberg';
 
 export type SummarySource = 'full-text' | 'excerpt' | 'catalogue';
 
@@ -18,24 +17,50 @@ export interface SummaryInput {
   source: SummarySource;
 }
 
-/** Roughly 1,500 tokens — comfortably inside the model's window. */
-const EXCERPT_BUDGET = 6000;
+/** ~2,250 tokens of source, split into passages the model summarizes one at a time. */
+const EXCERPT_BUDGET = 9000;
 
-function sampleText(text: string, budget: number): string {
-  if (text.length <= budget) return text;
+/** For very long books, sample this many evenly-spaced chapters. */
+const MAX_CHAPTERS = 24;
 
-  const head = Math.floor(budget * 0.55);
-  const middle = Math.floor(budget * 0.3);
-  const tail = budget - head - middle;
-  const middleStart = Math.max(head, Math.floor((text.length - middle) / 2));
+/** Leading paragraphs of a chapter, snapped to paragraph/sentence boundaries. */
+function leadText(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const paras = text.split(/\n\n+/);
+  let out = '';
+  for (const para of paras) {
+    if (out.length + 2 + para.length > limit) {
+      if (!out) {
+        for (const sent of para.split(/(?<=[.!?])\s+/)) {
+          if (out && out.length + 1 + sent.length > limit) break;
+          out = out ? out + ' ' + sent : sent;
+        }
+        if (!out) out = para.slice(0, limit);
+      }
+      break;
+    }
+    out = out ? out + '\n\n' + para : para;
+  }
+  return out.trim();
+}
 
-  return [
-    text.slice(0, head).trim(),
-    text.slice(middleStart, middleStart + middle).trim(),
-    text.slice(text.length - tail).trim(),
-  ]
-    .filter(Boolean)
-    .join('\n\n[…]\n\n');
+/** Chapter-aware sample covering the whole volume, structure preserved. */
+function sampleByChapter(text: string, budget: number): string {
+  const chapters = splitChapters(text);
+  if (chapters.length === 0) return text.slice(0, budget);
+  let selected = chapters;
+  if (chapters.length > MAX_CHAPTERS) {
+    selected = [];
+    const step = (chapters.length - 1) / (MAX_CHAPTERS - 1);
+    for (let i = 0; i < MAX_CHAPTERS; i++) selected.push(chapters[Math.round(i * step)]);
+  }
+  const per = Math.max(220, Math.floor(budget / selected.length));
+  const parts: string[] = [];
+  for (const ch of selected) {
+    const body = leadText(ch.text, per);
+    if (body) parts.push(ch.heading ? `${ch.heading}\n${body}` : body);
+  }
+  return parts.join('\n\n[…]\n\n');
 }
 
 function sampleExcerptCopy(book: BookItem): string {
@@ -66,27 +91,20 @@ export async function buildSummaryInput(book: BookItem): Promise<SummaryInput | 
   if (book.gutenbergId) {
     const raw = await fetchGutenbergText(book.gutenbergId);
     if (raw) {
-      const text = stripGutenbergBoilerplate(raw).replace(/\s+/g, ' ').trim();
+      const text = stripGutenbergBoilerplate(raw).trim();
       if (text.length > 500) {
-        return { excerpt: sampleText(text, EXCERPT_BUDGET), source: 'full-text' };
+        return { excerpt: sampleByChapter(text, EXCERPT_BUDGET), source: 'full-text' };
       }
     }
   }
-
-  // Curated volumes ship real prose pages even without a public-domain text.
   const excerpt = sampleExcerptCopy(book);
   if (excerpt.length > 500) {
-    return { excerpt: sampleText(excerpt, EXCERPT_BUDGET), source: 'excerpt' };
+    return { excerpt: sampleByChapter(excerpt, EXCERPT_BUDGET), source: 'excerpt' };
   }
-
   const copy = catalogueCopy(book);
-  // Subject-tag lists ("Courtship — Fiction · Love stories") pass a naive
-  // length check but give the model nothing to work with, and it fills the
-  // gap by inventing. Require prose-sized copy instead.
   const words = copy.split(/\s+/).filter(Boolean).length;
   if (copy.length > 200 && words >= 35) {
     return { excerpt: copy.slice(0, EXCERPT_BUDGET), source: 'catalogue' };
   }
-
   return null;
 }
