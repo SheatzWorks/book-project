@@ -59,10 +59,11 @@ function getMatchIndex(): CanonMatchIndexEntry[] {
 /**
  * Finds the canon entry for an external (e.g. Open Library) book so it can be
  * upgraded to the full public-domain text. Requires the author surname to
- * match exactly and the normalized titles to overlap, so modern retellings
- * ("Pride and Prejudice and Zombies") never hijack a classic's identity.
- * Books first published after 1932 are skipped outright — they cannot be the
- * same work as a Project Gutenberg text.
+ * match (allowing initials, compound surnames and inverted order) and the
+ * normalized titles to overlap, so modern retellings ("Pride and Prejudice and
+ * Zombies") never hijack a classic's identity. Books first published after
+ * 1932 are skipped outright — they cannot be the same work as a Project
+ * Gutenberg text.
  */
 export function findCanonMatch(
   title: string,
@@ -76,16 +77,51 @@ export function findCanonMatch(
   const cs = authorSurname(author);
   if (!cs) return null;
 
-  let best: { entry: GutenbergCanonEntry; score: number } | null = null;
+  // Significant title words (drop 1-2 char glue like "of", "a", "an"; keep
+  // numerals such as "1844") used for overlap scoring when the plain
+  // substring rules are too strict for subtitle-laden external titles.
+  const titleTokens = ct.split(' ').filter((t) => t.length > 2 || /^\d+$/.test(t));
+  const firstToken = titleTokens[0] ?? '';
+
+  let bestEntry: GutenbergCanonEntry | null = null;
+  let bestScore = 0;
+  const consider = (entry: GutenbergCanonEntry, score: number) => {
+    if (score > bestScore) {
+      bestScore = score;
+      bestEntry = entry;
+    }
+  };
+
   for (const idx of getMatchIndex()) {
-    if (idx.s !== cs) continue;
+    // Author gate. Exact surname is the normal path; containment covers
+    // initials ("L. M. Montgomery"), compound surnames and name forms the
+    // simple surname extractor cannot invert.
+    const authorOk =
+      idx.s === cs ||
+      (cs.length >= 4 && (idx.s.startsWith(cs) || cs.startsWith(idx.s))) ||
+      idx.entry.a.toLowerCase().includes(cs);
+    if (!authorOk) continue;
+
     let score = 0;
     if (idx.t === ct) score = 3;
-    else if (idx.t.startsWith(ct) || ct.startsWith(idx.t)) score = 2;
+    else if (idx.t.startsWith(`${ct} `) || ct.startsWith(`${idx.t} `)) score = 2;
     else if (idx.t.includes(ct) || ct.includes(idx.t)) score = 1;
-    if (score > 0 && (!best || score > best.score)) best = { entry: idx.entry, score };
+
+    if (score === 0 && titleTokens.length > 0) {
+      // Token-overlap scoring: "Jane Eyre: An Autobiography" still resolves
+      // to "Jane Eyre". Requiring the first significant token to match keeps
+      // same-author lookalikes ("Adventures of…" vs "Return of…") apart.
+      const canonTokens = new Set(idx.t.split(' '));
+      const hits = titleTokens.filter((t) => canonTokens.has(t)).length;
+      if (hits >= 2 && canonTokens.has(firstToken)) {
+        const ratio = hits / Math.max(1, Math.min(titleTokens.length, canonTokens.size));
+        if (ratio >= 0.6) score = 1 + ratio * 0.5;
+      }
+    }
+
+    if (score > 0) consider(idx.entry, score);
   }
-  return best?.entry ?? null;
+  return bestEntry;
 }
 
 /** Maps a canon entry onto the storefront's 3D-compatible BookItem. */
