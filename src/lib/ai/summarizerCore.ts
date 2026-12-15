@@ -175,6 +175,34 @@ export class BookSummarizer {
     return dedupeSentences(tidy(trimmed));
   }
 
+  /**
+   * Streams a summary, yielding progress proportional to passages processed.
+   * The yielded text is the growing summary so the panel can render live.
+   */
+  async *summarizeProportional(
+    request: SummaryRequest,
+    signal?: AbortSignal
+  ): AsyncGenerator<{ done: number; total: number; text: string }> {
+    const excerpt = request.excerpt.replace(/\s+/g, ' ').trim();
+    if (!excerpt) throw new Error('There is nothing to summarize yet.');
+    let passages = splitPassages(excerpt, PASSAGE_CHARS);
+    if (passages.length > MAX_PASSAGES) passages = passages.slice(0, MAX_PASSAGES);
+    const partials: string[] = [];
+    for (let i = 0; i < passages.length; i++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const piece = await this.generate(passages[i], 72, signal);
+      if (piece) partials.push(piece);
+      yield { done: i + 1, total: passages.length, text: dedupeSentences(partials.join(' ')) };
+    }
+    if (partials.length > 1) {
+      const notes = dedupeSentences(partials.join(' '));
+      const folded = notes.length <= PASSAGE_CEILING
+        ? await this.generate(notes, 110, signal)
+        : notes;
+      yield { done: passages.length, total: passages.length, text: folded || notes };
+    }
+  }
+
   async summarize(request: SummaryRequest, onProgress?: (p: SummarizerProgress) => void, signal?: AbortSignal): Promise<string> {
     const excerpt = request.excerpt.replace(/\s+/g, ' ').trim();
     if (!excerpt) throw new Error('There is nothing to summarize yet.');

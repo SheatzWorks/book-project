@@ -63,3 +63,32 @@ export async function* summarizeBookStream(
   }
   return '';
 }
+
+/**
+ * Proportional streaming summary: yields { done, total, text } after every
+ * passage, so progress reflects chapters actually processed and coverage
+ * scales with book length. Falls back to a one-shot extractive summary if
+ * the model cannot load.
+ */
+export async function* summarizeBookStreamProportional(
+  request: SummaryRequest,
+  onProgress?: (p: SummarizerProgress) => void,
+  signal?: AbortSignal
+): AsyncGenerator<{ done: number; total: number; text: string }> {
+  if (!request.excerpt.trim()) throw new Error('There is nothing to summarize yet.');
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (inFlight) throw new Error('A summary is already being written — please wait for it to finish.');
+  inFlight = true;
+  try {
+    let summarizer: BookSummarizer;
+    try {
+      summarizer = await load(onProgress);
+    } catch {
+      yield { done: 1, total: 1, text: extractiveSummary(request.excerpt) };
+      return;
+    }
+    yield* summarizer.summarizeProportional(request, signal);
+  } finally {
+    inFlight = false;
+  }
+}

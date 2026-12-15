@@ -12,6 +12,25 @@ const textureCache = new Map<string, THREE.CanvasTexture>();
 // keeping worst-case page-texture memory around 300MB instead of ~900MB.
 const MAX_CACHED_PAGE_TEXTURES = 16;
 
+// Pinned static textures (spines, page edges, fallback covers) are small, but
+// browsing hundreds of volumes would still grow the GPU cache without bound.
+// Cap them with a simple FIFO eviction that disposes the oldest entries.
+const MAX_PINNED = 24;
+const pinnedOrder: string[] = [];
+
+function pinTexture(key: string, tex: THREE.CanvasTexture): THREE.CanvasTexture {
+  if (textureCache.has(key)) return textureCache.get(key)!;
+  textureCache.set(key, tex);
+  pinnedOrder.push(key);
+  while (pinnedOrder.length > MAX_PINNED) {
+    const old = pinnedOrder.shift()!;
+    const t = textureCache.get(old);
+    textureCache.delete(old);
+    t?.dispose();
+  }
+  return tex;
+}
+
 function setPageTexture(key: string, texture: THREE.CanvasTexture): THREE.CanvasTexture {
   textureCache.set(key, texture);
 
@@ -171,8 +190,7 @@ export function createPageEdgeTexture(): THREE.CanvasTexture {
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(1, 4);
   texture.colorSpace = THREE.SRGBColorSpace;
-  textureCache.set(cacheKey, texture);
-  return texture;
+  return pinTexture(cacheKey, texture);
 }
 
 /**
@@ -253,8 +271,7 @@ export function createSpineTexture(book: BookItem): THREE.CanvasTexture {
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  textureCache.set(cacheKey, texture);
-  return texture;
+  return pinTexture(cacheKey, texture);
 }
 
 /**
@@ -315,8 +332,7 @@ export function createBackCoverTexture(book: BookItem): THREE.CanvasTexture {
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  textureCache.set(cacheKey, texture);
-  return texture;
+  return pinTexture(cacheKey, texture);
 }
 
 // Helper to wrap text to canvas
@@ -406,8 +422,7 @@ export function createFallbackCoverTexture(book: BookItem): THREE.CanvasTexture 
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  textureCache.set(cacheKey, texture);
-  return texture;
+  return pinTexture(cacheKey, texture);
 }
 
 export interface PageContent {
@@ -714,7 +729,9 @@ export function createOpenPageTexture(
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.generateMipmaps = true;
+  // LinearFilter never samples mip levels, so generating them would just waste
+  // ~33% more GPU memory on every 14MB page texture.
+  texture.generateMipmaps = false;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.anisotropy = 16;

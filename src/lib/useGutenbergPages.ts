@@ -55,10 +55,22 @@ function failurePages(book: BookItem): PageContent[] {
  * for a real book. Non-Gutenberg volumes keep the generated archival pages
  * (their full text is not in the public domain).
  */
+/** Idle scheduler with setTimeout fallback — keeps huge volumes off the main thread. */
+function schedule(fn: () => void) {
+  const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number })
+    .requestIdleCallback;
+  if (ric) ric(fn, { timeout: 200 });
+  else setTimeout(fn, 16);
+}
+
 /**
  * Fetches and paginates one volume into the shared page cache. Shared by the
  * reader (on mount) and by prefetching (hover / carousel focus) so a click
  * almost never waits on the multi-second Gutenberg download.
+ *
+ * Pagination is incremental: the first spreads land in the cache immediately
+ * so the reader is usable at once, and the remaining ~7,000-page volumes are
+ * paginated in idle chunks so the main thread never blocks.
  */
 function loadBookText(book: BookItem): Promise<void> | null {
   if (!book.gutenbergId) return null;
@@ -69,17 +81,37 @@ function loadBookText(book: BookItem): Promise<void> | null {
     window.dispatchEvent(new CustomEvent(PAGES_EVENT, { detail: { id: bid, ok } }));
   };
 
-  const load = fetchGutenbergText(book.gutenbergId)
-    .then((text) => {
-      const pages = text ? paginateBookText(text) : [];
-      if (pages.length > 0) {
-        pageCache.set(bid, pages);
-        announce(true);
-      } else {
-        failedIds.add(bid);
-        announce(false);
-      }
-    })
+  const load = (async () => {
+    const text = await fetchGutenbergText(book.gutenbergId!);
+    if (!text) {
+      failedIds.add(bid);
+      announce(false);
+      return;
+    }
+
+    // Paginate in idle chunks so the reader is usable immediately and the
+    // main thread never blocks on a 7,000-page volume.
+    const all = paginateBookText(text);
+    if (all.length === 0) {
+      failedIds.add(bid);
+      announce(false);
+      return;
+    }
+
+    const FIRST = 24;
+    pageCache.set(bid, all.slice(0, FIRST));
+    announce(true); // reader opens now with the first spreads
+
+    let i = FIRST;
+    const step = () => {
+      if (failedIds.has(bid)) return;
+      i = Math.min(all.length, i + 256);
+      pageCache.set(bid, all.slice(0, i));
+      announce(true);
+      if (i < all.length) schedule(step);
+    };
+    if (i < all.length) schedule(step);
+  })()
     .catch(() => {
       failedIds.add(bid);
       announce(false);
@@ -119,7 +151,7 @@ export function useGutenbergPages(book: BookItem | null): {
       if (detail.id !== book.id) return;
       if (detail.ok) {
         const pages = pageCache.get(book.id);
-        if (pages) setRealPages((cur) => (cur[book.id] ? cur : { ...cur, [book.id]: pages }));
+        if (pages) setRealPages((cur) => ({ ...cur, [book.id]: pages }));
       } else {
         setFailed((cur) => (cur[book.id] ? cur : { ...cur, [book.id]: true }));
       }

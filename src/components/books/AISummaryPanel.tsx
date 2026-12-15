@@ -13,11 +13,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Sparkles, Square, Volume2, X, Loader2 } from 'lucide-react';
 import type { BookItem } from '@/types/book';
-import { summarizeBook, summarizeBookStream } from '@/lib/ai/summarizerClient';
-import { SUMMARIZER_LABEL, SUMMARIZER_SIZE, type SummarizerProgressEvent } from '@/lib/ai/summarizerCore';
+import { summarizeBookStreamProportional } from '@/lib/ai/summarizerClient';
+import { buildSummaryInput } from '@/lib/ai/summaryPrompt';
+import { SUMMARIZER_LABEL, SUMMARIZER_SIZE } from '@/lib/ai/summarizerCore';
 import { getKittenVoice } from '@/lib/ai/kittenClient';
 import { readSummary, writeSummary } from '@/lib/ai/summaryCache';
-import { fetchGutenbergText } from '@/lib/gutenberg';
 
 interface AISummaryPanelProps {
   book: BookItem;
@@ -77,12 +77,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
     if (busy) return;
 
     abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
     streamingAbortRef.current?.abort();
-    const streamController = new AbortController();
-    streamingAbortRef.current = streamController;
 
     getKittenVoice().stop();
     setVoiceState('idle');
@@ -94,52 +89,51 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
     setIsStreaming(false);
 
     try {
-      // Every book has a Gutenberg id → fetch full text
-      const raw = await fetchGutenbergText(book.gutenbergId!);
+      // Chapter-aware sample of the whole book (not just the opening pages).
+      const input = await buildSummaryInput(book);
       if (!mounted.current) return;
-      if (!raw) throw new Error('The full text could not be downloaded.');
+      if (!input) throw new Error('There is nothing to summarize yet.');
 
       setPhase('generating');
       setIsStreaming(true);
 
-      // Streaming summary generation
-      let finalSummary = '';
-      for await (const partial of summarizeBookStream(
-        { title: book.title, author: book.author, excerpt: raw },
-        (progress) => {
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      let last = '';
+      for await (const step of summarizeBookStreamProportional(
+        { title: book.title, author: book.author, excerpt: input.excerpt },
+        (p) => {
           if (!mounted.current) return;
-          if (progress.stage === 'download') {
+          if (p.stage === 'download') {
             setDownload({
               label: 'Downloading the on-device model (one time)',
               percent:
-                progress.total > 0
-                  ? Math.min(100, Math.round((progress.loaded / progress.total) * 100))
+                p.total > 0
+                  ? Math.min(100, Math.round((p.loaded / p.total) * 100))
                   : null,
-            });
-          } else {
-            setDownload({
-              label:
-                progress.total > 0
-                  ? `Writing the summary (passage ${Math.min(progress.loaded + 1, progress.total)} of ${progress.total})`
-                  : 'Writing the summary on this device…',
-              percent: null,
             });
           }
         },
-        (event) => {
-          if (!mounted.current) return;
-          setStreamingSummary(event.cumulativeText);
-        },
-        streamController.signal
+        controller.signal
       )) {
-        finalSummary = partial;
+        if (!mounted.current) break;
+        last = step.text;
+        setStreamingSummary(step.text);
+        setDownload({
+          label:
+            step.total > 0
+              ? `Writing the summary (passage ${step.done} of ${step.total})`
+              : 'Writing the summary on this device…',
+          percent: null,
+        });
       }
 
       if (!mounted.current) return;
-      if (!finalSummary) throw new Error('The model returned an empty summary. Try again.');
+      if (!last) throw new Error('The model returned an empty summary. Try again.');
 
-      writeSummary(book.id, finalSummary);
-      setSummary(finalSummary);
+      writeSummary(book.id, last);
+      setSummary(last);
       setStreamingSummary('');
       setPhase('done');
       setIsStreaming(false);
