@@ -20,16 +20,11 @@ import {
   type SpeakOptions,
   type VoiceProgress,
 } from './kittenVoices';
+import { EDGE_TRIM, CHUNK_PAUSE, splitForSpeech } from './speechChunks';
 
 type Callable = (input: unknown, options?: unknown) => Promise<Record<string, unknown>>;
 
 const VOICE_CACHE = 'bibliotheca-kitten-voices';
-/** Samples trimmed from both ends — the model pads each clip with silence. */
-const EDGE_TRIM = 2000;
-/** Pause inserted between synthesized chunks, in seconds. */
-const CHUNK_PAUSE = 0.14;
-/** Keep each ONNX pass small enough for the tiny model to stay coherent. */
-const CHUNK_CHARS = 240;
 
 const voiceCache = new Map<string, Float32Array>();
 
@@ -68,47 +63,6 @@ async function loadVoice(voice: KittenVoice): Promise<Float32Array> {
   }
   voiceCache.set(voice, style);
   return style;
-}
-
-/** Splits prose into sentence-ish chunks small enough for one model pass. */
-function splitForSpeech(text: string): string[] {
-  const sentences = text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .match(/[^.!?…]+[.!?…]+["'”’)\]]*|[^.!?…]+$/g);
-
-  const chunks: string[] = [];
-  let current = '';
-
-  for (const sentence of sentences ?? [text]) {
-    const piece = sentence.trim();
-    if (!piece) continue;
-    if (piece.length > CHUNK_CHARS) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
-      // A single monster sentence: break on word boundaries.
-      let rest = piece;
-      while (rest.length > CHUNK_CHARS) {
-        let cut = rest.lastIndexOf(' ', CHUNK_CHARS);
-        if (cut < CHUNK_CHARS * 0.5) cut = CHUNK_CHARS;
-        chunks.push(rest.slice(0, cut).trim());
-        rest = rest.slice(cut).trim();
-      }
-      if (rest) current = rest;
-      continue;
-    }
-    if (current.length + piece.length + 1 > CHUNK_CHARS) {
-      chunks.push(current);
-      current = piece;
-    } else {
-      current = current ? `${current} ${piece}` : piece;
-    }
-  }
-
-  if (current) chunks.push(current);
-  return chunks.filter((chunk) => chunk.length > 0);
 }
 
 function joinChunks(parts: Float32Array[]): Float32Array {

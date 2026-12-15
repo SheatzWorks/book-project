@@ -56,15 +56,21 @@ const CHAPTER_TITLED_HEADING =
 const ALL_CAPS_HEADING = /^[A-Z][A-Z\s.'"':;,\-]{2,70}$/;
 
 /**
- * Splits a full plain-text book into book-like reading pages: paragraphs
- * grouped to ~charsPerPage, with chapter/section headings promoted to the
- * page's running head.
+ * Splits a full plain-text book into book-like reading pages, with
+ * chapter/section headings promoted to the page's running head.
  */
-// ~360 characters is what one rendered 3D page holds at the large reading type
-// size (see createOpenPageTexture, which also shrinks its type to fit as a
-// safety net). Packing more text than that into a page used to clip the end of
-// it on the page texture.
-export function paginateBookText(text: string, charsPerPage = 360): PageContent[] {
+// Line-budget pagination. The open-book page texture renders its type at a
+// nominal 64px Georgia on a ~1,270px measure — about 34 characters per line
+// once the first-line indent and the chapter-opening drop cap column are
+// accounted for — and the printable area between header and footer holds 16
+// such lines at the 1.48 line ratio. Packing pages on this same line budget
+// means (a) the texture's shrink-to-fit safety pass almost never engages and
+// no line is ever dropped, and (b) page counts are real: a long volume
+// paginates into thousands of pages instead of an arbitrary handful.
+const PAGINATION_CHARS_PER_LINE = 34;
+const PAGINATION_LINES_PER_PAGE = 16;
+
+export function paginateBookText(text: string): PageContent[] {
   if (!text || !text.trim()) return [];
 
   const normalized = text
@@ -85,7 +91,7 @@ export function paginateBookText(text: string, charsPerPage = 360): PageContent[
   // The first page pushed after a heading is the chapter opening (drop cap).
   let chapterStartPending = false;
   let buffer: string[] = [];
-  let bufferLen = 0;
+  let bufferLines = 0;
 
   const flush = () => {
     if (buffer.length === 0) return;
@@ -98,8 +104,11 @@ export function paginateBookText(text: string, charsPerPage = 360): PageContent[
     });
     chapterStartPending = false;
     buffer = [];
-    bufferLen = 0;
+    bufferLines = 0;
   };
+
+  const lineCount = (s: string) =>
+    Math.max(1, Math.ceil(s.length / PAGINATION_CHARS_PER_LINE));
 
   for (const p of paragraphs) {
     const isHeading = p.length <= 80 && (CHAPTER_HEADING.test(p) || CHAPTER_TITLED_HEADING.test(p) || ALL_CAPS_HEADING.test(p));
@@ -110,16 +119,20 @@ export function paginateBookText(text: string, charsPerPage = 360): PageContent[
       continue;
     }
 
-    // Guard against single-paragraph wall-of-text: split on sentence ends.
+    // Guard against a single-paragraph wall of text: split it on sentence
+    // ends into at-most-a-page pieces so it flows across pages instead of
+    // being clamped or silently dropped.
+    const maxChunk = PAGINATION_CHARS_PER_LINE * PAGINATION_LINES_PER_PAGE;
     const chunks =
-      p.length > charsPerPage
-        ? p.match(new RegExp(`[^.!?\\n]{1,${charsPerPage}}[.!?]+|[^.!?\\n]{1,${charsPerPage}}`, 'g')) ?? [p]
+      p.length > maxChunk
+        ? p.match(new RegExp(`[^.!?\\n]{1,${maxChunk}}[.!?]+|[^.!?\\n]{1,${maxChunk}}`, 'g')) ?? [p]
         : [p];
 
     for (const chunk of chunks) {
-      if (bufferLen + chunk.length > charsPerPage && buffer.length > 0) flush();
+      const lines = lineCount(chunk);
+      if (bufferLines + lines > PAGINATION_LINES_PER_PAGE && buffer.length > 0) flush();
       buffer.push(chunk);
-      bufferLen += chunk.length;
+      bufferLines += lines;
     }
   }
   flush();

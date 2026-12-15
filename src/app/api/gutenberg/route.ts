@@ -4,6 +4,10 @@ import { getOrLoadText } from '@/lib/serverTextCache';
 
 const UPSTREAM_URLS = (id: number) => [
   `https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt`,
+  // Newer uploads only ship the `.utf8` variant; older ones only the bare
+  // files pattern. Trying both (plus the legacy non-suffixed file) lets
+  // volumes that 404'd before resolve to their full text.
+  `https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt.utf8`,
   `https://www.gutenberg.org/files/${id}/${id}-0.txt`,
   `https://www.gutenberg.org/files/${id}/${id}.txt`,
 ];
