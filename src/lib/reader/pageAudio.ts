@@ -1,3 +1,5 @@
+import { KittenTts } from '@/lib/ai/kittenTts';
+
 type Pending = { resolve: (s: Float32Array) => void; reject: (e: Error) => void };
 
 class PageAudio {
@@ -6,7 +8,7 @@ class PageAudio {
   private pending = new Map<number, Pending>();
   private cache = new Map<string, Float32Array>();
   private ctx: AudioContext | null = null;
-  private src: AudioBufferSourceNode | null = null;
+  private source: AudioBufferSourceNode | null = null;
   private session = 0;
   onEnded: (() => void) | null = null;
   private ensureWorker() {
@@ -23,7 +25,6 @@ class PageAudio {
     return this.worker;
   }
 
-  /** Synthesize (or return cached) PCM for a page without playing it. */
   async prepare(text: string, voice: string, speed: number): Promise<Float32Array> {
     const key = `${voice}|${speed}|${text}`;
     const hit = this.cache.get(key);
@@ -49,14 +50,9 @@ class PageAudio {
     if (ctx.state === 'suspended') await ctx.resume();
     this.stopSource();
     const buf = ctx.createBuffer(1, samples.length, 24000);
-    if (samples.buffer) {
-      buf.copyFromChannel(samples as Float32Array, 0, 0);
-    } else {
-      // Manual copy if needed
-      const ch = buf.getChannelData(0);
-      for (let i = 0; i < samples.length; i++) {
-        ch[i] = samples[i];
-      }
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) {
+      ch[i] = samples[i];
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -65,17 +61,17 @@ class PageAudio {
     src.onended = () => {
       if (sess === this.session) this.onEnded?.();
     };
-    this.src = src;
+    this.source = src;
     src.start();
   }
 
   private stopSource() {
-    if (this.src) {
-      this.src.onended = null;
+    if (this.source) {
+      this.source.onended = null;
       try {
-        this.src!.stop();
+        this.source.stop();
       } catch {}
-      this.src = null;
+      this.source = null;
     }
   }
 
