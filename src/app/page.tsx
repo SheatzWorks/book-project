@@ -12,6 +12,8 @@ import { InstantSampleReader } from '@/components/books/InstantSampleReader';
 import { PdfDocumentReader } from '@/components/books/PdfDocumentReader';
 import { ArchivalFlourish } from '@/components/books/ArchivalFlourish';
 import { PersonalBookshelfDrawer } from '@/components/books/PersonalBookshelfDrawer';
+import { useRouter } from 'next/navigation';
+import { stageReaderHandoff, readerIdFor } from '@/lib/readerHandoff';
 import dynamic from 'next/dynamic';
 import { subjectFor } from '@/lib/categories';
 import {
@@ -116,12 +118,7 @@ export default function HomePage() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMessage(null), ms);
   };
-  // "Read 3D" requests: book to surface in the hero carousel + nonce so
-  // requesting the same book twice still triggers a fresh selection.
-  const [openBookRequest, setOpenBookRequest] = useState<{
-    book: BookItem;
-    nonce: number;
-  } | null>(null);
+  const router = useRouter();
   const scrollBarRef = useRef<HTMLDivElement>(null);
 
 
@@ -354,17 +351,24 @@ export default function HomePage() {
     setIsPdfOpen(true);
   };
 
-  const handleOpen3DVolume = useCallback((book: BookItem, page?: number) => {
-    setIsPdfOpen(false);
-    setIsSampleOpen(false);
-    // Ask the hero carousel to surface (and select) this volume. The nonce is
-    // monotonic (not a timestamp) so two requests in the same millisecond are
-    // still distinct — otherwise the second click would be treated as already
-    // handled and the first book would stay on the stand.
-    setOpenBookRequest((prev) => ({ book, nonce: (prev?.nonce ?? 0) + 1, page }));
-    // The stage scrolls itself into view (see BookCarouselCanvas) and restores
-    // the catalog scroll position on close — no forced jump to the page top.
-  }, []);
+  // "Read 3D" opens the standalone reader page — its own full-screen route,
+  // exactly like "Read PDF" opens the document reader. The complete volume is
+  // handed over in sessionStorage because ids from Open Library search cannot
+  // be re-resolved server-side from the URL alone.
+  const handleOpen3DVolume = useCallback(
+    (book: BookItem, page?: number) => {
+      setIsPdfOpen(false);
+      setIsSampleOpen(false);
+      stageReaderHandoff(book);
+      const pid = readerIdFor(book);
+      if (page != null && page > 0) {
+        router.push(`/read/${pid}?page=${Math.floor(page) + 1}`);
+      } else {
+        router.push(`/read/${pid}`);
+      }
+    },
+    [router]
+  );
 
   // Deep link: /?book=pg-1342 (or a curated id such as ol-dune) opens that
   // volume straight in the reader. Runs once; later renders are ignored.
@@ -383,7 +387,6 @@ export default function HomePage() {
     const open = (book: BookItem) => {
       if (cancelled) return;
       handleOpen3DVolume(book, targetPage);
-      showToast(`Opening “${book.title}” from your link.`);
     };
 
     const local = REAL_CURATED_BOOKS.find(
@@ -456,13 +459,6 @@ export default function HomePage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
-
-  // A new search/filter renders a fresh shelf; drop any pending 3D request so
-  // a previously requested volume doesn't stay pinned at the front of the stage.
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setOpenBookRequest(null));
-    return () => cancelAnimationFrame(raf);
-  }, [selectedCategory, searchQuery]);
 
   return (
     <main
@@ -569,7 +565,6 @@ export default function HomePage() {
           selectedCategory={selectedCategory}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          openBookRequest={openBookRequest}
         />
       </div>
 
