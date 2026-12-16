@@ -6,21 +6,14 @@ export function usePageAudio(pages: { paragraphs: string[] }[], page: number, se
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const alive = useRef(true);
-  const state = useRef({ page, playing });
-  state.current = { page, playing };
-  const textOf = useCallback((i: number) => (pages[i]?.paragraphs ?? []).join(' '), [pages]);
+  const stateRef = useRef({ page, playing });
 
-  // prefetch next + next-next in parallel (cached, silent)
-  useEffect(() => {
-    if (!pages.length) return;
-    pageAudio.prepare(textOf(page + 1), voice, speed).catch(() => {});
-    pageAudio.prepare(textOf(page + 2), voice, speed).catch(() => {});
-  }, [page, pages, voice, speed, textOf]);
+  const textOf = useCallback((i: number) => (pages[i]?.paragraphs ?? []).join(' '), [pages]);
 
   // auto-advance when a page finishes
   useEffect(() => {
     pageAudio.onEnded = () => {
-      const { page: p, playing: pl } = state.current;
+      const { page: p, playing: pl } = stateRef.current;
       if (!pl) return;
       if (p + 1 < pages.length) setPage(p + 1);
       else setPlaying(false);
@@ -32,7 +25,8 @@ export function usePageAudio(pages: { paragraphs: string[] }[], page: number, se
 
   // when page changes while playing, play it (from cache)
   useEffect(() => {
-    if (!state.current.playing || !pages.length) return;
+    stateRef.current = { page, playing };
+    if (!stateRef.current.playing || !pages.length) return;
     let cancel = false;
     setLoading(true);
     pageAudio.prepare(textOf(page), voice, speed)
@@ -54,7 +48,7 @@ export function usePageAudio(pages: { paragraphs: string[] }[], page: number, se
   }, [page, voice, speed, pages.length, textOf]);
 
   const toggle = useCallback(async () => {
-    if (state.current.playing) {
+    if (stateRef.current.playing) {
       pageAudio.stop();
       setPlaying(false);
       return;
@@ -62,7 +56,7 @@ export function usePageAudio(pages: { paragraphs: string[] }[], page: number, se
     setPlaying(true);
     setLoading(true);
     try {
-      const s = await pageAudio.prepare(textOf(state.current.page), voice, speed);
+      const s = await pageAudio.prepare(textOf(stateRef.current.page), voice, speed);
       if (alive.current) {
         setLoading(false);
         await pageAudio.play(s);

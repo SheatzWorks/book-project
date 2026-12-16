@@ -1,24 +1,24 @@
-import { useCallback, useEffect, useMemo } from 'react';
-import { KittenSummary } from '@/lib/ai/kittenSummary';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { summarizeBook } from '@/lib/ai/summarizerClient';
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
 
 export function usePageSummary(pages: ReturnType<typeof useGutenbergPages>['pages'], page: number, title = '') {
-  const { pending, text, setText } = useMemo(() => {
-    let timer: NodeJS.Timeout | null = null;
-    return {
-      busy: true,
-      text: '',
-      setText: (t: string) => { if (timer) clearTimeout(timer); timer = setTimeout(() => { setText(t); }, 200); },
-    };
-  }, []);
+  const [text, setText] = useState<string>('');
+  const [busy, setBusy] = useState<boolean>(true);
 
   useEffect(() => {
-    if (pending) return;
     (async () => {
-      const summary = await KittenSummary.summarize(pages[page].paragraphs.join(' '), title);
-      setText(summary);
+      try {
+        setBusy(true);
+        const summary = await summarizeBook({ excerpt: pages[page].paragraphs.join(' '), title }, undefined, undefined);
+        setText(summary);
+      } catch (e) {
+        setText('Summary unavailable');
+      } finally {
+        setBusy(false);
+      }
     })();
-  }, [page, pending]);
+  }, [page]);
 
-  return { busy: pending, text, setText };
+  return { text, busy };
 }

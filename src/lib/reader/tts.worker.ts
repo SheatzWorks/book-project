@@ -1,4 +1,5 @@
 import { KittenTts } from '@/lib/ai/kittenTts';
+import { KittenVoice } from '@/lib/ai/kittenVoices';
 
 let engine: KittenTts | null = null;
 async function get() {
@@ -7,12 +8,14 @@ async function get() {
 }
 
 self.onmessage = async (e: MessageEvent) => {
-  const { id, text, voice, speed } = e.data as { id: number; text: string; voice: string; speed: number };
+  const { id, text, voice, speed } = e.data as { id: number; text: string; voice: KittenVoice; speed: number };
   try {
     const tts = await get();
-    const samples = await tts.synthesize(text, voice, speed);
-    (self as unknown as Worker).postMessage({ id, ok: true, samples: samples as any }, [samples.buffer]);
+    // KittenTts.synthesize takes (text, options) where options has voice and speed
+    const options: Parameters<typeof tts.synthesize>[1] = { voice, speed };
+    const samples = await tts.synthesize(text, options);
+    self.postMessage({ id, ok: true, samples } as { id: number; ok: boolean; samples: Float32Array });
   } catch (err) {
-    (self as unknown as Worker).postMessage({ id, ok: false, error: String(err) });
+    self.postMessage({ id, ok: false, error: String(err) });
   }
 };
