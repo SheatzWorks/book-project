@@ -225,6 +225,20 @@ export default function ReaderShell({ id }: { id: string }) {
   const audio = usePageAudio({ pages, page, step: pageStep, voice: 'expr-voice-3-f', speed, advance });
   const summary = usePageSummary(pages, page, pageStep, book?.id ?? '', book?.title ?? '');
 
+  // While the voice reads, warm the next spread's summary in the background:
+  // when the page flips automatically, its summary is already in the cache.
+  const prefetchRef = useRef(summary.prefetch);
+  useEffect(() => {
+    prefetchRef.current = summary.prefetch;
+  });
+  useEffect(() => {
+    if (!audio.playing) return;
+    const next = page + pageStep;
+    if (next >= total) return;
+    const t = setTimeout(() => prefetchRef.current(next), 0);
+    return () => clearTimeout(t);
+  }, [audio.playing, page, pageStep, total]);
+
   const chapters = useMemo(
     () =>
       pages
@@ -352,7 +366,21 @@ export default function ReaderShell({ id }: { id: string }) {
                 p ? (
                   <article
                     key={k}
-                    className="w-[520px] max-w-[92vw] min-h-[720px] bg-[#fbf9f4] border border-[#e5decb] shadow-xl p-10 text-[#1c1917]"
+                    className="w-[520px] max-w-[92vw] min-h-[720px] bg-[#fbf9f4] border border-[#e5decb] shadow-xl p-10 text-[#1c1917] relative cursor-pointer"
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const x = e.clientX - rect.left;
+                      const isLeftHalf = x < rect.width / 2;
+                      if (k === 0) {
+                        // Left page: left side = prev, right side = next
+                        if (isLeftHalf) goPrev();
+                        else goNext();
+                      } else {
+                        // Right page: left side = prev, right side = next
+                        if (isLeftHalf) goPrev();
+                        else goNext();
+                      }
+                    }}
                   >
                     {p.chapterHeading && (
                       <h2 className="font-serif text-2xl text-center mb-6">{p.chapterHeading}</h2>
@@ -410,6 +438,18 @@ export default function ReaderShell({ id }: { id: string }) {
                   <p className="text-xs font-mono uppercase tracking-wider text-[#8a7a5c]">
                     On this spread · {spreadLabel}
                   </p>
+                  <button
+                    onClick={summary.summarize}
+                    disabled={summary.busy || !pages[page]}
+                    className="self-start inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500 text-white text-xs font-medium hover:bg-amber-600 disabled:opacity-50 cursor-pointer"
+                  >
+                    {summary.busy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>Summarize</span>
+                  </button>
                   {summary.busy && !summary.text ? (
                     <p className="flex items-center gap-2 opacity-70">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" /> Writing the summary for
@@ -417,7 +457,7 @@ export default function ReaderShell({ id }: { id: string }) {
                     </p>
                   ) : (
                     <p className="font-serif text-[13.5px] leading-[1.85] text-[#2e261a]">
-                      {summary.text || 'Turn to a page with text to see its summary.'}
+                      {summary.text || 'Press Summarize to write a summary of this spread.'}
                     </p>
                   )}
                 </div>

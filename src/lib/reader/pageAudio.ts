@@ -1,5 +1,3 @@
-import { KittenTts } from '@/lib/ai/kittenTts';
-
 type Pending = { resolve: (s: Float32Array) => void; reject: (e: Error) => void };
 
 class PageAudio {
@@ -19,7 +17,8 @@ class PageAudio {
         const p = this.pending.get(id);
         this.pending.delete(id);
         if (!p) return;
-        ok ? p.resolve(samples) : p.reject(new Error(error));
+        if (ok) p.resolve(samples);
+        else p.reject(new Error(error));
       };
     }
     return this.worker;

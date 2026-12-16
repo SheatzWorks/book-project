@@ -11,7 +11,6 @@
  */
 import {
   KITTEN_SAMPLE_RATE,
-  type KittenVoice,
   type SpeakOptions,
   type SpokenClip,
   type VoiceProgress,

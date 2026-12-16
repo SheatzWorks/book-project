@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pageAudio } from './pageAudio';
 
 interface UsePageAudioOptions {
@@ -23,7 +23,7 @@ interface UsePageAudioOptions {
  * Page-level spoken reading for the standalone reader.
  *
  * Pressing play synthesizes and speaks the present page. While it plays, the
- * next page is synthesized in the background so the page turn the moment the
+ * next spread is synthesized in the background so the page turn the moment the
  * audio completes is gapless: `onEnded` calls `advance()`, the reader flips to
  * the next spread, and the hook starts playback from the warm cache.
  */
@@ -42,19 +42,23 @@ export function usePageAudio({
   // without re-subscribing pageAudio.onEnded on every render.
   const stateRef = useRef({ page, playing, step, pagesLen: pages.length });
   const advanceRef = useRef(advance);
+  const pagesRef = useRef(pages);
 
   useEffect(() => {
     stateRef.current = { page, playing, step, pagesLen: pages.length };
-  }, [page, playing, step, pages.length]);
+    pagesRef.current = pages;
+  }, [page, playing, step, pages]);
 
   useEffect(() => {
     advanceRef.current = advance;
   });
 
-  const textOf = useCallback(
-    (i: number) => (pages[i]?.paragraphs ?? []).join(' '),
-    [pages]
-  );
+  // The present page's text, memoized by value: incremental Gutenberg
+  // pagination keeps swapping the pages array (every ~256 pages paginated),
+  // but the text on screen rarely changes. Depending on the array identity
+  // used to re-run the speak effect on every pagination chunk and restart
+  // the voice mid-sentence; depending on the string compares by value.
+  const text = useMemo(() => (pages[page]?.paragraphs ?? []).join(' ').trim(), [pages, page]);
 
   // Auto-advance when a page's audio finishes. Installed once; all reads go
   // through the refs above.
@@ -71,10 +75,10 @@ export function usePageAudio({
   }, []);
 
   // Speak the present page whenever playback starts, the page turns, or the
-  // voice/speed changes; warm the next page's audio while this one plays.
+  // voice/speed changes; warm the next spread's audio while this one plays.
   useEffect(() => {
-    if (!playing || pages.length === 0) return;
-    const text = textOf(page).trim();
+    if (!playing) return;
+    if (pagesRef.current.length === 0) return;
     let cancel = false;
 
     if (!text) {
@@ -106,11 +110,12 @@ export function usePageAudio({
           }
           void pageAudio.play(samples);
 
-          // Pre-synthesize the next page while the present one is being read:
-          // the worker is idle during playback, so the auto page turn resumes
-          // from cache with no audible gap.
+          // Pre-synthesize the next spread while the present one is being
+          // read: the worker queues it behind the finished synthesis, so the
+          // auto page turn resumes from cache with no audible gap.
           const nextIndex = page + step;
-          const nextText = nextIndex <= pages.length - 1 ? textOf(nextIndex).trim() : '';
+          const nextPages = pagesRef.current;
+          const nextText = (nextPages[nextIndex]?.paragraphs ?? []).join(' ').trim();
           if (nextText) {
             void pageAudio.prepare(nextText, voice, speed).catch(() => undefined);
           }
@@ -127,9 +132,9 @@ export function usePageAudio({
       cancel = true;
       clearTimeout(busyTimer);
     };
-  }, [page, playing, voice, speed, pages.length, step, textOf]);
+  }, [page, playing, voice, speed, step, text]);
 
-  const toggle = useCallback(async () => {
+  const toggle = useCallback(() => {
     if (stateRef.current.playing) {
       pageAudio.stop();
       setPlaying(false);
