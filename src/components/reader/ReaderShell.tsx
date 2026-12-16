@@ -286,13 +286,15 @@ export default function ReaderShell({ id }: { id: string }) {
   });
 
   // Auto-summarize the current chunk when the page changes (like the voice does).
-  const lastSummaryPageRef = useRef(-1);
+  // Only triggers when the chunk index actually changes, not on every page flip.
+  const lastSummaryChunkRef = useRef(-1);
   useEffect(() => {
-    const prev = lastSummaryPageRef.current;
-    lastSummaryPageRef.current = page;
-    if (prev === page || !book) return;
+    if (!book) return;
     const chunkIndex = Math.floor(page / SUMMARY_CHUNK_PAGES);
-    // Skip if we already have this chunk cached (the hook handles caching).
+    // Skip if we're still in the same chunk (the summary is already shown).
+    if (lastSummaryChunkRef.current === chunkIndex) return;
+    lastSummaryChunkRef.current = chunkIndex;
+    
     setSummaryState({ page, text: '', error: '', busy: true });
     getSummaryText(chunkIndex)
       .then((text) => setSummaryState({ page, text, error: '', busy: false }))
@@ -314,9 +316,13 @@ export default function ReaderShell({ id }: { id: string }) {
     }
   }, [book, page, getSummaryText]);
 
-  const summaryText = summaryState.page === page ? summaryState.text : '';
-  const summaryError = summaryState.page === page ? summaryState.error : '';
-  const summaryBusy = summaryState.page === page && summaryState.busy;
+  const summaryText = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === Math.floor(page / SUMMARY_CHUNK_PAGES)
+    ? summaryState.text
+    : '';
+  const summaryError = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === Math.floor(page / SUMMARY_CHUNK_PAGES)
+    ? summaryState.error
+    : '';
+  const summaryBusy = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === Math.floor(page / SUMMARY_CHUNK_PAGES) && summaryState.busy;
 
   const chapters = useMemo(
     () =>
