@@ -156,18 +156,26 @@ export default function ReaderShell({ id }: { id: string }) {
   }, [book, page, pages.length]);
 
   // --- navigation ------------------------------------------------------
+  // Manual navigation always cancels any pending voice self-advance flag so a
+  // user turn is never mistaken for the voice's own move (matters in 3D, where
+  // the flip the voice requested lands asynchronously). The ref is filled in
+  // once the voice hook exists further down.
+  const clearVoiceFlagRef = useRef<() => void>(() => {});
+
   const spreadNavSignal = useCallback((dir: number) => {
     setSpreadNav((prev) => ({ dir, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
 
   const goNext = useCallback(() => {
     if (total === 0 || page >= lastCursor) return;
+    clearVoiceFlagRef.current();
     if (mode === '3d') spreadNavSignal(1);
     else setPage(Math.min(lastCursor, page + pageStep));
   }, [total, page, lastCursor, mode, pageStep, spreadNavSignal]);
 
   const goPrev = useCallback(() => {
     if (page <= 0) return;
+    clearVoiceFlagRef.current();
     if (mode === '3d') spreadNavSignal(-1);
     else setPage(Math.max(0, page - pageStep));
   }, [page, mode, pageStep, spreadNavSignal]);
@@ -175,6 +183,7 @@ export default function ReaderShell({ id }: { id: string }) {
   const jumpTo = useCallback(
     (target: number) => {
       const clamped = Math.min(Math.max(0, Math.floor(target)), Math.max(0, total - 1));
+      clearVoiceFlagRef.current();
       if (mode === '3d') setGotoPage((prev) => ({ page: clamped, nonce: (prev?.nonce ?? 0) + 1 }));
       else setPage(clamped);
     },
@@ -227,6 +236,11 @@ export default function ReaderShell({ id }: { id: string }) {
     summaryChunkCount,
   });
 
+  // Fill in the manual-navigation flag clearer now that the voice exists.
+  useEffect(() => {
+    clearVoiceFlagRef.current = voice.clearSelfAdvance;
+  });
+
   // Remember which book is open so positions persist per volume.
   useEffect(() => {
     if (book) voice.rememberBook(book.id);
@@ -246,20 +260,22 @@ export default function ReaderShell({ id }: { id: string }) {
   // Keep the voice on the page the reader is actually looking at. When the
   // page changes by hand (or the 3D volume reports a new cursor) while the
   // voice is running, snap it to the new page instead of reading the old one.
+  // The voice flags its own auto-advance turns so they are never re-synced.
   const voiceSyncRef = useRef(voice.syncTo);
+  const consumeRef = useRef(voice.consumeSelfAdvance);
   useEffect(() => {
     voiceSyncRef.current = voice.syncTo;
+    consumeRef.current = voice.consumeSelfAdvance;
   });
   const lastSyncedPageRef = useRef(page);
   useEffect(() => {
     const prev = lastSyncedPageRef.current;
     lastSyncedPageRef.current = page;
     if (prev === page) return;
-    // The voice moves the page itself on auto-advance; only react to turns
-    // that did not come from the voice.
-    if (voice.state.program === 'full' && page === voice.state.position + pageStep) return;
+    // A turn caused by the voice's own auto-advance: nothing to do.
+    if (consumeRef.current()) return;
     voiceSyncRef.current(page);
-  }, [page, voice.state.program, voice.state.position, pageStep]);
+  }, [page]);
 
   // On-demand spread summary for the panel (one chunk at a time).
   const [summaryState, setSummaryState] = useState<{ page: number; text: string; error: string; busy: boolean }>({

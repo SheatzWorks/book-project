@@ -105,6 +105,9 @@ export function useBookVoice({
   const programRef = useRef<VoiceProgram | null>(null);
   const statusRef = useRef<VoiceStatus>('idle');
   const positionRef = useRef(0);
+  // Set while the voice itself is moving the visible page (auto-advance), so
+  // the reader's page-change effect can tell its own turns from the user's.
+  const selfAdvancingRef = useRef(false);
 
   const setStateSafe = (next: Partial<VoiceState>) => {
     if (!alive.current) return;
@@ -203,7 +206,10 @@ export function useBookVoice({
       positionRef.current = next;
       if (bookIdRef.current) savePosition(bookIdRef.current, prog, next);
       setStateSafe({ position: next, status: 'preparing' });
-      if (prog === 'full') onAdvanceRef.current(next);
+      if (prog === 'full') {
+        selfAdvancingRef.current = true;
+        onAdvanceRef.current(next);
+      }
       // Keep the lookahead window rolling while this page plays.
       warmWindow(prog, next + st);
       void speakPosition(prog, next);
@@ -216,7 +222,8 @@ export function useBookVoice({
   /**
    * Snap the running voice to a page the reader turned by hand (or that the
    * 3D volume reported). Without this the voice would keep reading the page
-   * it started on while the book shows a different one.
+   * it started on while the book shows a different one. The reader already
+   * shows the target page, so no flip signal is sent back.
    */
   const syncTo = (position: number) => {
     const prog = programRef.current;
@@ -232,7 +239,6 @@ export function useBookVoice({
     if (bookIdRef.current) savePosition(bookIdRef.current, prog, clamped);
     statusRef.current = 'preparing';
     setStateSafe({ position: clamped, status: 'preparing' });
-    if (prog === 'full') onAdvanceRef.current(clamped);
     warmWindow(prog, clamped);
     void speakPosition(prog, clamped);
   };
@@ -254,7 +260,10 @@ export function useBookVoice({
         }
         positionRef.current = next;
         setStateSafe({ position: next });
-        if (program === 'full') onAdvanceRef.current(next);
+        if (program === 'full') {
+          selfAdvancingRef.current = true;
+          onAdvanceRef.current(next);
+        }
         return speakPosition(program, next);
       }
       statusRef.current = 'speaking';
@@ -320,5 +329,25 @@ export function useBookVoice({
     onAdvanceRef.current = fn;
   };
 
-  return { state, play, playSummaryAt, toggle, stop, syncTo, rememberBook, setOnAdvance };
+  /**
+   * True when the last page change was caused by the voice's own auto-advance
+   * (not by the reader). The reader consumes this to avoid snapping the voice
+   * back to a page it just moved on from.
+   */
+  const consumeSelfAdvance = (): boolean => {
+    const v = selfAdvancingRef.current;
+    selfAdvancingRef.current = false;
+    return v;
+  };
+
+  /**
+   * Drop any pending self-advance flag. The reader calls this when the user
+   * navigates by hand, so a turn made during the voice's async 3D flip is
+   * never mistaken for the voice's own move.
+   */
+  const clearSelfAdvance = () => {
+    selfAdvancingRef.current = false;
+  };
+
+  return { state, play, playSummaryAt, toggle, stop, syncTo, rememberBook, setOnAdvance, consumeSelfAdvance, clearSelfAdvance };
 }

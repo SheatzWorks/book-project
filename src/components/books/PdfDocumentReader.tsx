@@ -96,6 +96,26 @@ export function PdfDocumentReader({
     });
   }, [voice]);
 
+  // Keep the voice on the page being read: manual turns snap it to the new
+  // page; turns caused by the voice's own auto-advance are ignored.
+  const voiceSyncRef = React.useRef(voice.syncTo);
+  const consumeRef = React.useRef(voice.consumeSelfAdvance);
+  const clearFlagRef = React.useRef(voice.clearSelfAdvance);
+  React.useEffect(() => {
+    voiceSyncRef.current = voice.syncTo;
+    consumeRef.current = voice.consumeSelfAdvance;
+    clearFlagRef.current = voice.clearSelfAdvance;
+  });
+  const lastPdfPageRef = React.useRef(currentPage);
+  React.useEffect(() => {
+    const prev = lastPdfPageRef.current;
+    lastPdfPageRef.current = currentPage;
+    if (prev === currentPage) return;
+    if (consumeRef.current()) return;
+    // The voice counts pages from 0; the PDF reader counts from 1.
+    voiceSyncRef.current(currentPage - 1);
+  }, [currentPage]);
+
   const totalPages = pages.length;
   const pdfUrl = book ? getBookPdfUrl(book) : '#';
 
@@ -143,6 +163,7 @@ export function PdfDocumentReader({
   const lastSpreadStart = totalPages % 2 === 0 ? totalPages - 1 : totalPages;
 
   const handleNext = React.useCallback(() => {
+    clearFlagRef.current();
     if (viewMode === 'double') {
       setCurrentPage((p) => Math.min(lastSpreadStart, p + 2));
     } else {
@@ -151,6 +172,7 @@ export function PdfDocumentReader({
   }, [totalPages, lastSpreadStart, viewMode]);
 
   const handlePrev = React.useCallback(() => {
+    clearFlagRef.current();
     const step = viewMode === 'double' ? 2 : 1;
     setCurrentPage((p) => Math.max(1, p - step));
   }, [viewMode]);
