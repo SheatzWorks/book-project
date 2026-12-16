@@ -285,6 +285,22 @@ export default function ReaderShell({ id }: { id: string }) {
     busy: false,
   });
 
+  // Auto-summarize the current chunk when the page changes (like the voice does).
+  const lastSummaryPageRef = useRef(-1);
+  useEffect(() => {
+    const prev = lastSummaryPageRef.current;
+    lastSummaryPageRef.current = page;
+    if (prev === page || !book) return;
+    const chunkIndex = Math.floor(page / SUMMARY_CHUNK_PAGES);
+    // Skip if we already have this chunk cached (the hook handles caching).
+    setSummaryState({ page, text: '', error: '', busy: true });
+    getSummaryText(chunkIndex)
+      .then((text) => setSummaryState({ page, text, error: '', busy: false }))
+      .catch((err) =>
+        setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false })
+      );
+  }, [page, book, getSummaryText]);
+
   const summarizeSpread = useCallback(async () => {
     if (!book) return;
     const chunkIndex = Math.floor(page / SUMMARY_CHUNK_PAGES);
@@ -292,12 +308,11 @@ export default function ReaderShell({ id }: { id: string }) {
     try {
       const text = await getSummaryText(chunkIndex);
       setSummaryState({ page, text, error: '', busy: false });
-      // Generate then read: start the summary voice at this chunk.
-      voice.playSummaryAt(chunkIndex);
+      // Generate only — no autoplay. The "Play Summary" button handles that.
     } catch (err) {
       setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false });
     }
-  }, [book, page, getSummaryText, voice]);
+  }, [book, page, getSummaryText]);
 
   const summaryText = summaryState.page === page ? summaryState.text : '';
   const summaryError = summaryState.page === page ? summaryState.error : '';
