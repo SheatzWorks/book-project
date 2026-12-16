@@ -1,11 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { BookItem, BookShowcaseCarouselProps } from '@/types/book';
 import { BookCarouselCanvas } from './BookCarouselCanvas';
 import { BookMetaOverlay } from './BookMetaOverlay';
-import { PdfDocumentReader } from './PdfDocumentReader';
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
+
+/** Stable address of a volume in the standalone fullscreen reader. */
+function readerHref(book: BookItem, mode: '3d' | 'pdf'): string {
+  const id = book.gutenbergId ? `pg-${book.gutenbergId}` : book.id;
+  return `/read/${id}?mode=${mode}`;
+}
 
 export function BookShowcaseCarousel({
   books = [],
@@ -19,8 +25,11 @@ export function BookShowcaseCarousel({
   openBookRequest,
   className = '',
 }: BookShowcaseCarouselProps) {
+  const router = useRouter();
   const [activeIndex, setActiveIndex] = useState(0);
-  const [readingBookIn3D, setReadingBookIn3D] = useState<BookItem | null>(null);
+  // Kept for the canvas/overlay contract; reading happens at /read/[id] now,
+  // so this never holds a volume and the ring never morphs into a reader.
+  const [readingBookIn3D] = useState<BookItem | null>(null);
   const [currentSpread, setCurrentSpread] = useState(0);
   const [totalSpreads, setTotalSpreads] = useState(1);
   // Reported by the stage: narrow canvases read one page at a time.
@@ -35,9 +44,7 @@ export function BookShowcaseCarousel({
   // Search matches inside the open volume (the pages are already cached, so
   // this never triggers a second download).
   const [searchResults, setSearchResults] = useState<{ page: number; snippet: string }[]>([]);
-  const { pages: readingPages } = useGutenbergPages(readingBookIn3D);
-  const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
-  const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
+  const { pages: readingPages } = useGutenbergPages(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
   // Mount gate: deferred past hydration with a timeout (NOT rAF) so the 3D
   // stage still mounts in tabs that produce no frames yet (background tabs).
@@ -56,43 +63,26 @@ export function BookShowcaseCarousel({
     return () => clearTimeout(t);
   }, [firstBookId]);
 
-  // Honor "Read 3D" requests: surface the volume in the ring AND open the
-  // 3D reader immediately — the catalog button must never just highlight.
-  // The nonce is consumed once: catalog appends replace the books array and
-  // must not re-open a reader the visitor already closed.
-  // Runs after the first-book reset above so it wins when both fire together.
+  // Honor "Read 3D" requests: surface the volume in the ring. The actual
+  // reading experience is the standalone /read/[id] page — a deep link to
+  // /?book=… is redirected there by the home page itself.
   const lastOpenedNonceRef = useRef(-1);
   const pendingOpenRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!openBookRequest) return;
     if (openBookRequest.nonce === lastOpenedNonceRef.current) return;
-    // Use `books` prop directly — the effect only runs when `openBookRequest`
-    // changes (not when `books` changes), so this captures the correct list.
     const list = books ?? [];
     const idx = list.findIndex((b) => b.id === openBookRequest.book.id);
     if (idx < 0) return;
 
-    const book = list[idx];
-    // Consume the request once, then open on the next tick. The timer is kept
-    // in a ref (never cancelled by a re-render) so a catalog update landing in
-    // the same frame cannot swallow the request.
     lastOpenedNonceRef.current = openBookRequest.nonce;
     if (pendingOpenRef.current) clearTimeout(pendingOpenRef.current);
     pendingOpenRef.current = setTimeout(() => {
       pendingOpenRef.current = null;
       setActiveIndex(idx);
-      setPdfReaderOpen(false);
-      setReadingBookIn3D(book);
-      setCurrentSpread(0);
-      // A shared link can point at a page; the reader holds the jump until the
-      // text is paginated.
-      if (typeof openBookRequest.page === 'number') {
-        setGotoPage((prev) => ({ page: openBookRequest.page as number, nonce: (prev?.nonce ?? 0) + 1 }));
-      }
-      onBookSelect?.(book);
     }, 0);
-  }, [openBookRequest, onBookSelect]);
+  }, [openBookRequest]);
 
   // Cancel a still-pending open when this stage unmounts.
   useEffect(() => {
@@ -112,17 +102,12 @@ export function BookShowcaseCarousel({
   const safeActiveIndex = ((activeIndex % books.length) + books.length) % books.length;
   const activeBook = books[safeActiveIndex] || books[0];
 
-  // Trigger 3D Book Open
+  // Trigger 3D Book Open → the standalone fullscreen reader.
   const handleOpen3DReader = (book: BookItem) => {
-    setPdfReaderOpen(false);
-    setReadingBookIn3D(book);
-    setCurrentSpread(0);
-    setSearchResults([]);
-    onBookSelect?.(book);
+    router.push(readerHref(book, '3d'));
   };
 
   const handleClose3DReader = () => {
-    setReadingBookIn3D(null);
     setSearchResults([]);
   };
 
@@ -148,18 +133,9 @@ export function BookShowcaseCarousel({
     setSearchResults(results);
   };
 
-  // Trigger PDF Document Reader Format
+  // Trigger PDF Document Reader Format → the standalone fullscreen reader.
   const handleOpenPdfReader = (book: BookItem) => {
-    setReadingBookIn3D(null);
-    setPdfBook(book);
-    setPdfReaderOpen(true);
-  };
-
-  // Switch from PDF Reader to 3D Physical Book
-  const handleSwitchTo3D = (book: BookItem) => {
-    setPdfReaderOpen(false);
-    setReadingBookIn3D(book);
-    setCurrentSpread(0);
+    router.push(readerHref(book, 'pdf'));
   };
 
   return (
@@ -224,14 +200,6 @@ export function BookShowcaseCarousel({
         }}
         onSearch={handleSearch}
         searchResults={searchResults}
-      />
-
-      {/* 1. PDF Document Reader Format */}
-      <PdfDocumentReader
-        book={pdfBook}
-        isOpen={pdfReaderOpen}
-        onClose={() => setPdfReaderOpen(false)}
-        onSwitchTo3D={handleSwitchTo3D}
       />
     </div>
   );

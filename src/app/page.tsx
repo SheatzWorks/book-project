@@ -9,10 +9,10 @@ import { fetchCanonBooks } from '@/lib/gutenberg';
 import { prefetchBookPages } from '@/lib/useGutenbergPages';
 import { proceduralCover } from '@/lib/uniqueCover';
 import { InstantSampleReader } from '@/components/books/InstantSampleReader';
-import { PdfDocumentReader } from '@/components/books/PdfDocumentReader';
 import { ArchivalFlourish } from '@/components/books/ArchivalFlourish';
 import { PersonalBookshelfDrawer } from '@/components/books/PersonalBookshelfDrawer';
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
 import { subjectFor } from '@/lib/categories';
 import {
   BookOpen,
@@ -38,6 +38,11 @@ const GSAPReadingExperience = dynamic(() =>
     default: m.GSAPReadingExperience,
   }))
 );
+
+/** Stable address of a volume in the standalone fullscreen reader. */
+function readerId(book: BookItem): string {
+  return book.gutenbergId ? `pg-${book.gutenbergId}` : book.id;
+}
 
 /**
  * Identity of a volume in the catalog. Curated picks and the Gutenberg canon
@@ -88,12 +93,11 @@ function BookCardSkeleton() {
 }
 
 export default function HomePage() {
+  const router = useRouter();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [sampleBook, setSampleBook] = useState<BookItem | null>(null);
   const [isSampleOpen, setIsSampleOpen] = useState(false);
-  const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
-  const [isPdfOpen, setIsPdfOpen] = useState(false);
   const [isBookshelfOpen, setIsBookshelfOpen] = useState(false);
   const [bookshelf, setBookshelf] = useState<BookItem[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -116,12 +120,8 @@ export default function HomePage() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMessage(null), ms);
   };
-  // "Read 3D" requests: book to surface in the hero carousel + nonce so
-  // requesting the same book twice still triggers a fresh selection.
-  const [openBookRequest, setOpenBookRequest] = useState<{
-    book: BookItem;
-    nonce: number;
-  } | null>(null);
+  // "Read 3D" requests are navigations now — the state that used to pin a
+  // volume into the hero carousel is gone.
   const scrollBarRef = useRef<HTMLDivElement>(null);
 
 
@@ -350,21 +350,19 @@ export default function HomePage() {
 
   const handleOpenPdf = (book: BookItem) => {
     setIsSampleOpen(false);
-    setPdfBook(book);
-    setIsPdfOpen(true);
+    // PDF-style reading also lives on the standalone reader page.
+    router.push(`/read/${readerId(book)}?mode=pdf`);
   };
 
   const handleOpen3DVolume = useCallback((book: BookItem, page?: number) => {
-    setIsPdfOpen(false);
     setIsSampleOpen(false);
-    // Ask the hero carousel to surface (and select) this volume. The nonce is
-    // monotonic (not a timestamp) so two requests in the same millisecond are
-    // still distinct — otherwise the second click would be treated as already
-    // handled and the first book would stay on the stand.
-    setOpenBookRequest((prev) => ({ book, nonce: (prev?.nonce ?? 0) + 1, page }));
-    // The stage scrolls itself into view (see BookCarouselCanvas) and restores
-    // the catalog scroll position on close — no forced jump to the page top.
-  }, []);
+    // Opening a volume is a navigation: the fullscreen reader at /read/[id]
+    // hosts the 3D volume (or PDF-style pages). The storefront carousel at the
+    // top of the page is never used as a reading placeholder again.
+    const params = new URLSearchParams({ mode: '3d' });
+    if (page && page > 0) params.set('page', String(page + 1));
+    router.push(`/read/${readerId(book)}?${params.toString()}`);
+  }, [router]);
 
   // Deep link: /?book=pg-1342 (or a curated id such as ol-dune) opens that
   // volume straight in the reader. Runs once; later renders are ignored.
@@ -439,7 +437,7 @@ export default function HomePage() {
     const pool = books.length > 0 ? books : REAL_CURATED_BOOKS;
     if (pool.length === 0) return;
     const chosen = pool[Math.floor(Math.random() * pool.length)];
-    handleOpenPdf(chosen);
+    handleOpen3DVolume(chosen);
     showToast(`Opening archival volume: "${chosen.title}" by ${chosen.author}`, 3500);
   };
 
@@ -456,13 +454,6 @@ export default function HomePage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
-
-  // A new search/filter renders a fresh shelf; drop any pending 3D request so
-  // a previously requested volume doesn't stay pinned at the front of the stage.
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setOpenBookRequest(null));
-    return () => cancelAnimationFrame(raf);
-  }, [selectedCategory, searchQuery]);
 
   return (
     <main
@@ -569,7 +560,6 @@ export default function HomePage() {
           selectedCategory={selectedCategory}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          openBookRequest={openBookRequest}
         />
       </div>
 
@@ -1007,14 +997,6 @@ export default function HomePage() {
           </div>
         </div>
       </footer>
-
-      {/* Global PDF Document Reader */}
-      <PdfDocumentReader
-        book={pdfBook}
-        isOpen={isPdfOpen}
-        onClose={() => setIsPdfOpen(false)}
-        onSwitchTo3D={handleOpen3DVolume}
-      />
 
       {/* Global Sample Reader Modal */}
       <InstantSampleReader
