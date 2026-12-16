@@ -13,7 +13,7 @@ class PageAudio {
     if (!this.worker) {
       this.worker = new Worker(new URL('./tts.worker.ts', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e) => {
-        const { id, ok, samples, error } = e.data;
+        const { id, ok, samples, error } = e.data as { id: number; ok: boolean; samples: Float32Array; error: string };
         const p = this.pending.get(id);
         this.pending.delete(id);
         if (!p) return;
@@ -32,7 +32,7 @@ class PageAudio {
     const id = ++this.seq;
     const samples = await new Promise<Float32Array>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      w.postMessage({ id, text, voice, speed });
+      w.postMessage({ id, text, voice, speed } as { id: number; text: string; voice: string; speed: number });
     });
     if (this.cache.size > 12) this.cache.delete(this.cache.keys().next().value as string);
     this.cache.set(key, samples);
@@ -49,7 +49,15 @@ class PageAudio {
     if (ctx.state === 'suspended') await ctx.resume();
     this.stopSource();
     const buf = ctx.createBuffer(1, samples.length, 24000);
-    buf.copyToChannel(samples, 0);
+    if (samples.buffer) {
+      buf.copyFromChannel(samples as Float32Array, 0, 0);
+    } else {
+      // Manual copy if needed
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) {
+        ch[i] = samples[i];
+      }
+    }
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.connect(ctx.destination);
@@ -64,7 +72,9 @@ class PageAudio {
   private stopSource() {
     if (this.src) {
       this.src.onended = null;
-      try { this.src.stop(); } catch {}
+      try {
+        this.src!.stop();
+      } catch {}
       this.src = null;
     }
   }
