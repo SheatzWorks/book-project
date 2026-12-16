@@ -11,7 +11,7 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     const tts = await get();
     const samples = await tts.synthesize(text, voice, speed);
-    (self as unknown as Worker).postMessage({ id, ok: true, samples }, [samples.buffer]);
+    (self as unknown as Worker).postMessage({ id, ok: true, samples: samples as any }, [samples.buffer]);
   } catch (err) {
     (self as unknown as Worker).postMessage({ id, ok: false, error: String(err) });
   }
