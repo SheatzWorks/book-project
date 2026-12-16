@@ -592,31 +592,33 @@ export default function ReaderShell({ id }: { id: string }) {
       <footer className="h-16 shrink-0 border-t border-[#e3d8c1] bg-[#fbf7ec] flex items-center gap-3 px-4 overflow-x-auto">
         <button
           onClick={() => voice.toggle('full')}
-          className="p-3 rounded-full bg-amber-500 text-white hover:bg-amber-600 cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-amber-500 text-white hover:bg-amber-600 cursor-pointer disabled:opacity-60 text-sm font-medium"
           aria-label={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause the reading voice' : 'Listen to this book'}
           disabled={voice.state.status === 'preparing' && voice.state.program !== 'full'}
         >
           {voice.state.status === 'preparing' && voice.state.program === 'full' ? (
-            <Loader2 className="w-5 h-5 animate-spin" />
+            <Loader2 className="w-4 h-4 animate-spin" />
           ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
-            <Pause className="w-5 h-5" />
+            <Pause className="w-4 h-4" />
           ) : (
-            <Play className="w-5 h-5" />
+            <Play className="w-4 h-4" />
           )}
+          <span>Full Book</span>
         </button>
         <button
           onClick={() => voice.toggle('summary')}
-          className="p-3 rounded-full bg-blue-500 text-white hover:bg-blue-600 cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500 text-white hover:bg-blue-600 cursor-pointer disabled:opacity-60 text-sm font-medium"
           aria-label={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause the summary voice' : 'Listen to the summary'}
           disabled={voice.state.status === 'preparing' && voice.state.program !== 'summary'}
         >
           {voice.state.status === 'preparing' && voice.state.program === 'summary' ? (
-            <Loader2 className="w-5 h-5 animate-spin" />
+            <Loader2 className="w-4 h-4 animate-spin" />
           ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
-            <Pause className="w-5 h-5" />
+            <Pause className="w-4 h-4" />
           ) : (
-            <Volume2 className="w-5 h-5" />
+            <Volume2 className="w-4 h-4" />
           )}
+          <span>Summary</span>
         </button>
         <Volume2 className="w-4 h-4 opacity-70 shrink-0" />
         <input
