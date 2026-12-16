@@ -318,20 +318,25 @@ export function ReaderClient({ bookId }: { bookId: string }) {
   useEffect(() => {
     voiceRef.current = getKittenVoice();
     audioEngineRef.current = new PageAudioEngine('expr-voice-3-f', 1);
-    try {
-      const savedVoice = window.localStorage.getItem(VOICE_PREF_KEY) as KittenVoice | null;
-      const savedSpeed = Number(window.localStorage.getItem(SPEED_PREF_KEY));
-      const validVoice = KITTEN_VOICES.some((v) => v.id === savedVoice) ? savedVoice : null;
-      if (validVoice) setVoice(validVoice);
-      if (Number.isFinite(savedSpeed) && savedSpeed >= 0.5 && savedSpeed <= 2) setSpeed(savedSpeed);
-      stateRef.current = { ...stateRef.current, voice: validVoice ?? stateRef.current.voice, speed: Number.isFinite(savedSpeed) && savedSpeed >= 0.5 && savedSpeed <= 2 ? savedSpeed : 1 };
-      audioEngineRef.current.setVoiceOptions(stateRef.current.voice, stateRef.current.speed);
-    } catch {
-      // Preferences are a convenience.
-    }
-    // Default the summary sidebar open on wide screens.
-    if (window.innerWidth >= 1180) setSummaryOpen(true);
+    // Restore saved preferences and the sidebar default on the next frame:
+    // setState stays out of the synchronous effect body (no cascading render).
+    const raf = window.requestAnimationFrame(() => {
+      try {
+        const savedVoice = window.localStorage.getItem(VOICE_PREF_KEY) as KittenVoice | null;
+        const savedSpeed = Number(window.localStorage.getItem(SPEED_PREF_KEY));
+        const validVoice = KITTEN_VOICES.some((v) => v.id === savedVoice) ? savedVoice : null;
+        if (validVoice) setVoice(validVoice);
+        if (Number.isFinite(savedSpeed) && savedSpeed >= 0.5 && savedSpeed <= 2) setSpeed(savedSpeed);
+        stateRef.current = { ...stateRef.current, voice: validVoice ?? stateRef.current.voice, speed: Number.isFinite(savedSpeed) && savedSpeed >= 0.5 && savedSpeed <= 2 ? savedSpeed : 1 };
+        audioEngineRef.current?.setVoiceOptions(stateRef.current.voice, stateRef.current.speed);
+      } catch {
+        // Preferences are a convenience.
+      }
+      // Default the summary sidebar open on wide screens.
+      if (window.innerWidth >= 1180) setSummaryOpen(true);
+    });
     return () => {
+      window.cancelAnimationFrame(raf);
       playTokenRef.current += 1;
       voiceRef.current?.stop();
       audioEngineRef.current = null;
