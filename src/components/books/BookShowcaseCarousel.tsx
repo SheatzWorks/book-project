@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { BookItem, BookShowcaseCarouselProps } from '@/types/book';
 import { BookCarouselCanvas } from './BookCarouselCanvas';
 import { BookMetaOverlay } from './BookMetaOverlay';
 import { PdfDocumentReader } from './PdfDocumentReader';
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
+import { stageReaderHandoff, readerIdFor } from '@/lib/readerHandoff';
 
 export function BookShowcaseCarousel({
   books = [],
@@ -16,9 +18,9 @@ export function BookShowcaseCarousel({
   cameraFov = 44,
   enableKeyboardNav = true,
   onBookSelect,
-  openBookRequest,
   className = '',
 }: BookShowcaseCarouselProps) {
+  const router = useRouter();
   const [activeIndex, setActiveIndex] = useState(0);
   const [readingBookIn3D, setReadingBookIn3D] = useState<BookItem | null>(null);
   const [currentSpread, setCurrentSpread] = useState(0);
@@ -56,51 +58,6 @@ export function BookShowcaseCarousel({
     return () => clearTimeout(t);
   }, [firstBookId]);
 
-  // Honor "Read 3D" requests: surface the volume in the ring AND open the
-  // 3D reader immediately — the catalog button must never just highlight.
-  // The nonce is consumed once: catalog appends replace the books array and
-  // must not re-open a reader the visitor already closed.
-  // Runs after the first-book reset above so it wins when both fire together.
-  const lastOpenedNonceRef = useRef(-1);
-  const pendingOpenRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (!openBookRequest) return;
-    if (openBookRequest.nonce === lastOpenedNonceRef.current) return;
-    // Use `books` prop directly — the effect only runs when `openBookRequest`
-    // changes (not when `books` changes), so this captures the correct list.
-    const list = books ?? [];
-    const idx = list.findIndex((b) => b.id === openBookRequest.book.id);
-    if (idx < 0) return;
-
-    const book = list[idx];
-    // Consume the request once, then open on the next tick. The timer is kept
-    // in a ref (never cancelled by a re-render) so a catalog update landing in
-    // the same frame cannot swallow the request.
-    lastOpenedNonceRef.current = openBookRequest.nonce;
-    if (pendingOpenRef.current) clearTimeout(pendingOpenRef.current);
-    pendingOpenRef.current = setTimeout(() => {
-      pendingOpenRef.current = null;
-      setActiveIndex(idx);
-      setPdfReaderOpen(false);
-      setReadingBookIn3D(book);
-      setCurrentSpread(0);
-      // A shared link can point at a page; the reader holds the jump until the
-      // text is paginated.
-      if (typeof openBookRequest.page === 'number') {
-        setGotoPage((prev) => ({ page: openBookRequest.page as number, nonce: (prev?.nonce ?? 0) + 1 }));
-      }
-      onBookSelect?.(book);
-    }, 0);
-  }, [openBookRequest, onBookSelect]);
-
-  // Cancel a still-pending open when this stage unmounts.
-  useEffect(() => {
-    return () => {
-      if (pendingOpenRef.current) clearTimeout(pendingOpenRef.current);
-    };
-  }, []);
-
   if (!books || books.length === 0) {
     return (
       <div className="w-full h-80 flex items-center justify-center bg-neutral-900/50 rounded-2xl border border-neutral-800 text-neutral-400">
@@ -112,12 +69,12 @@ export function BookShowcaseCarousel({
   const safeActiveIndex = ((activeIndex % books.length) + books.length) % books.length;
   const activeBook = books[safeActiveIndex] || books[0];
 
-  // Trigger 3D Book Open
+  // Trigger 3D Book Open: the standalone reader page — the same full-screen
+  // route the catalog's "Read 3D" button and the PDF reader hand over to.
   const handleOpen3DReader = (book: BookItem) => {
     setPdfReaderOpen(false);
-    setReadingBookIn3D(book);
-    setCurrentSpread(0);
-    setSearchResults([]);
+    stageReaderHandoff(book);
+    router.push(`/read/${readerIdFor(book)}`);
     onBookSelect?.(book);
   };
 
@@ -155,11 +112,11 @@ export function BookShowcaseCarousel({
     setPdfReaderOpen(true);
   };
 
-  // Switch from PDF Reader to 3D Physical Book
+  // Switch from PDF Reader to 3D Physical Book — the standalone reader page.
   const handleSwitchTo3D = (book: BookItem) => {
     setPdfReaderOpen(false);
-    setReadingBookIn3D(book);
-    setCurrentSpread(0);
+    stageReaderHandoff(book);
+    router.push(`/read/${readerIdFor(book)}`);
   };
 
   return (
