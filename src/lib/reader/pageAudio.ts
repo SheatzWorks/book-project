@@ -1,7 +1,28 @@
 type Pending = { resolve: (s: Float32Array) => void; reject: (e: Error) => void };
 
+/**
+ * Session-long TTS front-end.
+ *
+ * Synthesis runs across a small pool of workers so several pages can be
+ * generated at once — the rolling lookahead window fills much faster than a
+ * single worker could manage. Every result is cached for the whole session,
+ * so a page that was heard (or pre-generated) once is instant thereafter.
+ */
+const WORKER_COUNT = Math.min(
+  4,
+  typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+    ? Math.max(1, Math.floor(navigator.hardwareConcurrency / 2))
+    : 2
+);
+
+interface WorkerSlot {
+  worker: Worker;
+  busy: boolean;
+}
+
 class PageAudio {
-  private worker: Worker | null = null;
+  private slots: WorkerSlot[] = [];
+  private queue: Array<() => void> = [];
   private seq = 0;
   private pending = new Map<number, Pending>();
   private cache = new Map<string, Float32Array>();
@@ -9,32 +30,66 @@ class PageAudio {
   private source: AudioBufferSourceNode | null = null;
   private session = 0;
   onEnded: (() => void) | null = null;
-  private ensureWorker() {
-    if (!this.worker) {
-      this.worker = new Worker(new URL('./tts.worker.ts', import.meta.url), { type: 'module' });
-      this.worker.onmessage = (e) => {
+
+  private ensureSlots() {
+    if (this.slots.length > 0) return;
+    for (let i = 0; i < WORKER_COUNT; i++) {
+      const worker = new Worker(new URL('./tts.worker.ts', import.meta.url), { type: 'module' });
+      const slot: WorkerSlot = { worker, busy: false };
+      worker.onmessage = (e) => {
         const { id, ok, samples, error } = e.data as { id: number; ok: boolean; samples: Float32Array; error: string };
+        slot.busy = false;
+        this.runQueue();
         const p = this.pending.get(id);
         this.pending.delete(id);
         if (!p) return;
         if (ok) p.resolve(samples);
         else p.reject(new Error(error));
       };
+      this.slots.push(slot);
     }
-    return this.worker;
+  }
+
+  private runQueue() {
+    while (this.queue.length > 0) {
+      const slot = this.slots.find((s) => !s.busy);
+      if (!slot) return;
+      const next = this.queue.shift();
+      if (next) next();
+    }
+  }
+
+  /** Run `task` on a free worker, waiting for one if the pool is saturated. */
+  private schedule(task: (worker: Worker) => void): void {
+    const slot = this.slots.find((s) => !s.busy);
+    if (slot) {
+      slot.busy = true;
+      task(slot.worker);
+      return;
+    }
+    this.queue.push(() => {
+      const free = this.slots.find((s) => !s.busy);
+      if (!free) return;
+      free.busy = true;
+      task(free.worker);
+    });
   }
 
   async prepare(text: string, voice: string, speed: number): Promise<Float32Array> {
     const key = `${voice}|${speed}|${text}`;
     const hit = this.cache.get(key);
     if (hit) return hit;
-    const w = this.ensureWorker();
+    this.ensureSlots();
     const id = ++this.seq;
     const samples = await new Promise<Float32Array>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      w.postMessage({ id, text, voice, speed } as { id: number; text: string; voice: string; speed: number });
+      this.schedule((worker) => {
+        worker.postMessage({ id, text, voice, speed } as { id: number; text: string; voice: string; speed: number });
+      });
     });
-    if (this.cache.size > 12) this.cache.delete(this.cache.keys().next().value as string);
+    // Keep the whole session's audio cached: a page heard once is instant
+    // thereafter. Entries are a few hundred KB each, and the reader only ever
+    // synthesizes the pages it visits.
     this.cache.set(key, samples);
     return samples;
   }
@@ -86,8 +141,9 @@ class PageAudio {
 
   dispose() {
     this.stop();
-    this.worker?.terminate();
-    this.worker = null;
+    for (const slot of this.slots) slot.worker.terminate();
+    this.slots = [];
+    this.queue = [];
     this.ctx?.close();
     this.ctx = null;
     this.cache.clear();

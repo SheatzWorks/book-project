@@ -155,7 +155,7 @@ export function BookMetaOverlay({
       }
       setVoiceStatus('preparing');
       try {
-        const samples = await pageAudio.prepare(text, 'expr-voice-3-f', 1.5);
+        const samples = await pageAudio.prepare(text, 'expr-voice-3-f', 1);
         if (!aliveRef.current || voiceStatusRef.current === 'idle') return;
         if (samples.length === 0) {
           const next = pos + voiceStepRef.current;
@@ -223,7 +223,7 @@ export function BookMetaOverlay({
         const left = voicePagesRef.current[i]?.paragraphs ?? [];
         const right = voicePagesRef.current[i + 1]?.paragraphs ?? [];
         const t = [...left, ...right].join(' ').trim();
-        if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1.5).catch(() => undefined);
+        if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1).catch(() => undefined);
       }
       void speakVoiceAt(next);
     });
@@ -233,7 +233,7 @@ export function BookMetaOverlay({
       const left = pages[i]?.paragraphs ?? [];
       const right = pages[i + 1]?.paragraphs ?? [];
       const t = [...left, ...right].join(' ').trim();
-      if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1.5).catch(() => undefined);
+      if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1).catch(() => undefined);
     }
     void speakVoiceAt(saved);
   }, [voiceBook, loadVoicePos, saveVoicePos, setVoiceStatus, speakVoiceAt]);

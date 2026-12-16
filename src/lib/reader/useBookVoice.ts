@@ -6,12 +6,15 @@ import { pageAudio } from './pageAudio';
 /**
  * Windowed, resumable voice for the reader.
  *
- * Only a six-page window around the current position is ever synthesized
- * (present page first, then the page after it, then the rest of the window).
+ * A rolling window of synthesized audio stays ahead of playback: the present
+ * position plays while the next few are generated in the background, so the
+ * auto page turn is gapless and never waits on synthesis. Everything is cached
+ * for the whole session (and the TTS worker keeps its own cache too), so a
+ * page that was heard once is instant thereafter.
+ *
  * Pausing keeps the position; pressing play resumes from exactly where the
- * voice stopped — never from the start. When a page's audio finishes the
- * reader advances automatically, and the next page was already synthesized
- * in the background, so the turn is gapless.
+ * voice stopped — never from the start. When the reader turns a page by hand
+ * (or the 3D volume reports a new cursor) the voice snaps to that page.
  *
  * Two programs share one engine: `full` reads the book itself, `summary`
  * reads AI summaries chunk by chunk (six pages per chunk, via the NIM proxy).
@@ -119,6 +122,16 @@ export function useBookVoice({
     return getSummaryTextRef.current(position);
   };
 
+  /** Positions covered by the rolling lookahead window. */
+  const windowPositions = (program: VoiceProgram, from: number): number[] => {
+    const step = program === 'full' ? stepRef.current : 1;
+    const limit =
+      program === 'full' ? pagesRef.current.length : summaryCountRef.current;
+    const out: number[] = [];
+    for (let i = from; i < limit && out.length < VOICE_WINDOW; i += step) out.push(i);
+    return out;
+  };
+
   /** Synthesize (or serve from cache) the text at a position. */
   const preparePosition = (program: VoiceProgram, position: number): Promise<Float32Array> => {
     return textForPosition(program, position).then((text) => {
@@ -127,16 +140,9 @@ export function useBookVoice({
     });
   };
 
-  /** Warm the window: present, next, then the rest of the six-page window. */
+  /** Keep a rolling window of synthesized audio ahead of the playhead. */
   const warmWindow = (program: VoiceProgram, from: number) => {
-    const order =
-      program === 'full'
-        ? [from, from + 1, ...Array.from({ length: VOICE_WINDOW - 2 }, (_, i) => from + 2 + i)]
-        : [from];
-    for (const p of order) {
-      if (p < 0) continue;
-      if (program === 'full' && p >= pagesRef.current.length) break;
-      if (program === 'summary' && p >= summaryCountRef.current) break;
+    for (const p of windowPositions(program, from)) {
       void preparePosition(program, p).catch(() => undefined);
     }
   };
@@ -198,11 +204,37 @@ export function useBookVoice({
       if (bookIdRef.current) savePosition(bookIdRef.current, prog, next);
       setStateSafe({ position: next, status: 'preparing' });
       if (prog === 'full') onAdvanceRef.current(next);
+      // Keep the lookahead window rolling while this page plays.
+      warmWindow(prog, next + st);
       void speakPosition(prog, next);
     });
 
     warmWindow(program, startAt);
     void speakPosition(program, startAt);
+  };
+
+  /**
+   * Snap the running voice to a page the reader turned by hand (or that the
+   * 3D volume reported). Without this the voice would keep reading the page
+   * it started on while the book shows a different one.
+   */
+  const syncTo = (position: number) => {
+    const prog = programRef.current;
+    if (!prog) return;
+    if (statusRef.current !== 'speaking' && statusRef.current !== 'preparing') return;
+    const limit = prog === 'full' ? pagesRef.current.length : summaryCountRef.current;
+    const clamped = Math.min(Math.max(0, Math.floor(position)), limit - 1);
+    if (clamped === positionRef.current) return;
+    // A manual turn while this program plays: jump to the new page.
+    pageAudio.stop();
+    pageAudio.setOnEnded(null);
+    positionRef.current = clamped;
+    if (bookIdRef.current) savePosition(bookIdRef.current, prog, clamped);
+    statusRef.current = 'preparing';
+    setStateSafe({ position: clamped, status: 'preparing' });
+    if (prog === 'full') onAdvanceRef.current(clamped);
+    warmWindow(prog, clamped);
+    void speakPosition(prog, clamped);
   };
 
   const speakPosition = async (program: VoiceProgram, position: number) => {
@@ -288,5 +320,5 @@ export function useBookVoice({
     onAdvanceRef.current = fn;
   };
 
-  return { state, play, playSummaryAt, toggle, stop, rememberBook, setOnAdvance };
+  return { state, play, playSummaryAt, toggle, stop, syncTo, rememberBook, setOnAdvance };
 }

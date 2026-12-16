@@ -70,7 +70,7 @@ export default function ReaderShell({ id }: { id: string }) {
   const [showPanel, setShowPanel] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab>('summary');
   const [query, setQuery] = useState('');
-  const [speed, setSpeed] = useState(1.5);
+  const [speed, setSpeed] = useState(1);
   // Narrow stage: the 3D volume reads one page at a time (step of 1).
   const [singlePage, setSinglePage] = useState(false);
   // 3D page-turn signals: relative flips from the bar / auto-advance, and
@@ -242,6 +242,24 @@ export default function ReaderShell({ id }: { id: string }) {
       }
     });
   }, [voice, mode, lastCursor, spreadNavSignal]);
+
+  // Keep the voice on the page the reader is actually looking at. When the
+  // page changes by hand (or the 3D volume reports a new cursor) while the
+  // voice is running, snap it to the new page instead of reading the old one.
+  const voiceSyncRef = useRef(voice.syncTo);
+  useEffect(() => {
+    voiceSyncRef.current = voice.syncTo;
+  });
+  const lastSyncedPageRef = useRef(page);
+  useEffect(() => {
+    const prev = lastSyncedPageRef.current;
+    lastSyncedPageRef.current = page;
+    if (prev === page) return;
+    // The voice moves the page itself on auto-advance; only react to turns
+    // that did not come from the voice.
+    if (voice.state.program === 'full' && page === voice.state.position + pageStep) return;
+    voiceSyncRef.current(page);
+  }, [page, voice.state.program, voice.state.position, pageStep]);
 
   // On-demand spread summary for the panel (one chunk at a time).
   const [summaryState, setSummaryState] = useState<{ page: number; text: string; error: string; busy: boolean }>({

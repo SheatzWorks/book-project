@@ -82,7 +82,7 @@ export function PdfDocumentReader({
     pages,
     step: viewMode === 'double' ? 2 : 1,
     voice: 'expr-voice-3-f',
-    speed: 1.5,
+    speed: 1,
     getSummaryText,
     summaryChunkCount,
   });
