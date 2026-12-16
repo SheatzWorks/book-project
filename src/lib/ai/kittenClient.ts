@@ -64,6 +64,10 @@ class KittenVoiceClient {
   private context: AudioContext | null = null;
   private source: AudioBufferSourceNode | null = null;
   private endPlayback: (() => void) | null = null;
+  // Position tracking for the reader's player bar / pause-and-resume.
+  private playingClip: SpokenClip | null = null;
+  private playingOffset = 0;
+  private playingStartedAt = 0;
 
   /** True while audio is actually playing. */
   get playing(): boolean {
@@ -208,6 +212,96 @@ class KittenVoiceClient {
     this.haltPlayback();
   }
 
+  /**
+   * Synthesizes text WITHOUT playing it. The reader's page pipeline uses this
+   * to cache whole pages of audio (including the next page, prefetched in
+   * parallel while the current one plays) before any speaker makes a sound.
+   */
+  synthesizeOnly(text: string, options: SpeakOptions = {}): Promise<SpokenClip> {
+    return this.synthesize(text.trim(), options);
+  }
+
+  /**
+   * Plays a prepared clip, optionally resuming from `offsetSamples`.
+   * Resolves `'completed'` when the clip plays out, or `'stopped'` when
+   * `stop()`/`pausePlayback()` interrupts it.
+   */
+  async playClip(
+    clip: SpokenClip,
+    opts: { offsetSamples?: number } = {}
+  ): Promise<'completed' | 'stopped'> {
+    const session = ++this.session;
+    this.haltPlayback();
+    if (clip.audio.length === 0) return 'completed';
+
+    const context = this.audioContext();
+    if (context.state === 'suspended') await context.resume();
+    if (session !== this.session) return 'stopped';
+
+    const total = clip.audio.length;
+    const offset = Math.max(0, Math.min(total, Math.floor(opts.offsetSamples ?? 0)));
+    if (offset >= total) return 'completed';
+
+    const buffer = context.createBuffer(1, total, clip.sampleRate);
+    // A fresh Float32Array is guaranteed to be backed by a plain ArrayBuffer,
+    // which is what copyToChannel requires.
+    const samples = new Float32Array(clip.audio);
+    buffer.copyToChannel(samples, 0);
+
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+
+    this.playingClip = { audio: samples, sampleRate: clip.sampleRate };
+    this.playingOffset = offset;
+    this.playingStartedAt = context.currentTime;
+
+    return new Promise<'completed' | 'stopped'>((resolve) => {
+      let done = false;
+      const finish = (result: 'completed' | 'stopped') => {
+        if (done) return;
+        done = true;
+        if (this.source === source) this.source = null;
+        if (this.endPlayback === endPlayback) this.endPlayback = null;
+        resolve(result);
+      };
+      // A stop() bumps the session before halting, so the session captured at
+      // start tells an interrupted run from one that simply played out.
+      const endPlayback = () => finish(session === this.session ? 'completed' : 'stopped');
+      this.source = source;
+      this.endPlayback = endPlayback;
+      source.onended = endPlayback;
+      source.start(0, offset / clip.sampleRate);
+    });
+  }
+
+  /** Live position of whatever is playing right now (for progress bars). */
+  playbackInfo(): { totalSamples: number; samples: number; sampleRate: number } | null {
+    const clip = this.playingClip;
+    if (!clip || !this.source || !this.context) return null;
+    const elapsed = Math.max(0, this.context.currentTime - this.playingStartedAt);
+    const samples = Math.min(
+      clip.audio.length,
+      this.playingOffset + Math.floor(elapsed * clip.sampleRate)
+    );
+    return {
+      totalSamples: clip.audio.length,
+      samples,
+      sampleRate: clip.sampleRate,
+    };
+  }
+
+  /**
+   * Pauses playback and returns where to resume: the clip that was playing
+   * plus the sample offset inside it (rewound ~50 ms so no word is clipped).
+   */
+  pausePlayback(): { offsetSamples: number } | null {
+    const info = this.playbackInfo();
+    this.stop();
+    if (!info || info.samples <= 0) return null;
+    return { offsetSamples: Math.max(0, info.samples - 1200) };
+  }
+
   /** Streaming speak: plays audio chunks as they're synthesized (low latency). */
   speakStream(text: string, options: SpeakOptions = {}): SpeechHandle {
     const trimmed = text.trim();
@@ -265,6 +359,7 @@ class KittenVoiceClient {
     const context = this.audioContext();
     if (context.state === 'suspended') await context.resume();
     if (session !== this.session) return;
+    this.playingClip = null;
 
     return new Promise<void>((resolve) => {
       const buffer = context.createBuffer(1, chunk.length, sampleRate);
@@ -358,6 +453,7 @@ class KittenVoiceClient {
     const context = this.audioContext();
     if (context.state === 'suspended') await context.resume();
     if (session !== this.session) return;
+    this.playingClip = null;
 
     const buffer = context.createBuffer(1, clip.audio.length, clip.sampleRate);
     const samples = new Float32Array(clip.audio.length);
@@ -385,6 +481,7 @@ class KittenVoiceClient {
   private haltPlayback(): void {
     const source = this.source;
     this.source = null;
+    this.playingClip = null;
     if (source) {
       try {
         source.stop();
