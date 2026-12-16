@@ -36,10 +36,10 @@ import {
   READING_BOOK_Z,
   SINGLE_PAGE_MAX_WIDTH,
 } from '@/components/books/OpenBook3D';
-import { usePageAudio } from '@/lib/reader/usePageAudio';
-import { usePageSummary } from '@/lib/reader/usePageSummary';
+import { useBookVoice } from '@/lib/reader/useBookVoice';
 import { loadReadingPosition, saveReadingPosition } from '@/lib/readingProgress';
 import { readReaderHandoff } from '@/lib/readerHandoff';
+import { summarizeChunk } from '@/lib/ai/nimSummary';
 
 type PanelTab = 'summary' | 'contents' | 'search';
 
@@ -172,13 +172,6 @@ export default function ReaderShell({ id }: { id: string }) {
     else setPage(Math.max(0, page - pageStep));
   }, [page, mode, pageStep, spreadNavSignal]);
 
-  // Auto-advance target for the voice: a 3D flip so the page physically
-  // turns, or a direct step in the document view.
-  const advance = useCallback(() => {
-    if (mode === '3d') spreadNavSignal(1);
-    else setPage((p) => Math.min(lastCursor, p + pageStep));
-  }, [mode, pageStep, lastCursor, spreadNavSignal]);
-
   const jumpTo = useCallback(
     (target: number) => {
       const clamped = Math.min(Math.max(0, Math.floor(target)), Math.max(0, total - 1));
@@ -221,23 +214,103 @@ export default function ReaderShell({ id }: { id: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [mode, goNext, goPrev]);
 
-  // --- panel data ------------------------------------------------------
-  const audio = usePageAudio({ pages, page, step: pageStep, voice: 'expr-voice-3-f', speed, advance });
-  const summary = usePageSummary(pages, page, pageStep, book?.id ?? '', book?.title ?? '');
+  // --- voice + summary -------------------------------------------------
+  // Six pages per summary chunk — the same windowed cadence as the voice.
+  const SUMMARY_CHUNK_PAGES = 6;
+  const summaryChunkCount = Math.max(0, Math.ceil(total / SUMMARY_CHUNK_PAGES));
 
-  // While the voice reads, warm the next spread's summary in the background:
-  // when the page flips automatically, its summary is already in the cache.
-  const prefetchRef = useRef(summary.prefetch);
-  useEffect(() => {
-    prefetchRef.current = summary.prefetch;
+  const summaryCacheRef = useRef<Map<number, string>>(new Map());
+  const summaryErrorsRef = useRef<Map<number, string>>(new Map());
+
+  const getSummaryText = useCallback(
+    async (chunkIndex: number): Promise<string> => {
+      const cached = summaryCacheRef.current.get(chunkIndex);
+      if (cached) return cached;
+
+      const start = chunkIndex * SUMMARY_CHUNK_PAGES;
+      const end = Math.min(start + SUMMARY_CHUNK_PAGES, pages.length);
+      const parts: string[] = [];
+      for (let i = start; i < end; i++) {
+        const text = (pages[i]?.paragraphs ?? []).join(' ').trim();
+        if (text) parts.push(text);
+      }
+      const chunk = parts.join(' ').replace(/\s+/g, ' ').trim();
+      if (!chunk) return '';
+
+      // Running continuation note from earlier chunks for coherence.
+      let continuation = '';
+      for (let i = 0; i < chunkIndex; i++) {
+        const prev = summaryCacheRef.current.get(i);
+        if (prev) continuation = (continuation ? `${continuation} ` : '') + prev;
+      }
+      if (continuation.length > 3000) continuation = continuation.slice(-3000);
+
+      try {
+        const text = await summarizeChunk({
+          title: book?.title ?? '',
+          author: book?.author,
+          chunk: chunk.slice(0, 9000),
+          continuation,
+        });
+        summaryCacheRef.current.set(chunkIndex, text);
+        return text;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Summary unavailable.';
+        summaryErrorsRef.current.set(chunkIndex, msg);
+        throw err;
+      }
+    },
+    [pages, book]
+  );
+
+  const voice = useBookVoice({
+    pages,
+    step: pageStep,
+    voice: 'expr-voice-3-f',
+    speed,
+    getSummaryText,
+    summaryChunkCount,
   });
+
+  // Remember which book is open so positions persist per volume.
   useEffect(() => {
-    if (!audio.playing) return;
-    const next = page + pageStep;
-    if (next >= total) return;
-    const t = setTimeout(() => prefetchRef.current(next), 0);
-    return () => clearTimeout(t);
-  }, [audio.playing, page, pageStep, total]);
+    if (book) voice.rememberBook(book.id);
+  }, [book, voice]);
+
+  // Install the advance callback so the voice can move the visible page.
+  useEffect(() => {
+    voice.setOnAdvance((nextPage: number) => {
+      if (mode === '3d') {
+        spreadNavSignal(1);
+      } else {
+        setPage(Math.min(lastCursor, nextPage));
+      }
+    });
+  }, [voice, mode, lastCursor, spreadNavSignal]);
+
+  // On-demand spread summary for the panel (one chunk at a time).
+  const [summaryState, setSummaryState] = useState<{ page: number; text: string; error: string; busy: boolean }>({
+    page: -1,
+    text: '',
+    error: '',
+    busy: false,
+  });
+
+  const summarizeSpread = useCallback(async () => {
+    if (!book) return;
+    const chunkIndex = Math.floor(page / SUMMARY_CHUNK_PAGES);
+    setSummaryState({ page, text: '', error: '', busy: true });
+    try {
+      const text = await getSummaryText(chunkIndex);
+      setSummaryState({ page, text, error: '', busy: false });
+    } catch (err) {
+      setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false });
+    }
+  }, [book, page, getSummaryText]);
+
+  const summaryText = summaryState.page === page ? summaryState.text : '';
+  const summaryError = summaryState.page === page ? summaryState.error : '';
+  const summaryBusy = summaryState.page === page && summaryState.busy;
 
   const chapters = useMemo(
     () =>
@@ -370,16 +443,9 @@ export default function ReaderShell({ id }: { id: string }) {
                     onClick={(e) => {
                       const rect = e.currentTarget.getBoundingClientRect();
                       const x = e.clientX - rect.left;
-                      const isLeftHalf = x < rect.width / 2;
-                      if (k === 0) {
-                        // Left page: left side = prev, right side = next
-                        if (isLeftHalf) goPrev();
-                        else goNext();
-                      } else {
-                        // Right page: left side = prev, right side = next
-                        if (isLeftHalf) goPrev();
-                        else goNext();
-                      }
+                      // Left half of either page goes back; right half advances.
+                      if (x < rect.width / 2) goPrev();
+                      else goNext();
                     }}
                   >
                     {p.chapterHeading && (
@@ -439,25 +505,27 @@ export default function ReaderShell({ id }: { id: string }) {
                     On this spread · {spreadLabel}
                   </p>
                   <button
-                    onClick={summary.summarize}
-                    disabled={summary.busy || !pages[page]}
+                    onClick={summarizeSpread}
+                    disabled={summaryBusy || !pages[page]}
                     className="self-start inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500 text-white text-xs font-medium hover:bg-amber-600 disabled:opacity-50 cursor-pointer"
                   >
-                    {summary.busy ? (
+                    {summaryBusy ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
                     <span>Summarize</span>
                   </button>
-                  {summary.busy && !summary.text ? (
+                  {summaryError && (
+                    <p className="text-xs text-red-700">{summaryError}</p>
+                  )}
+                  {summaryBusy && !summaryText ? (
                     <p className="flex items-center gap-2 opacity-70">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Writing the summary for
-                      these pages…
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Writing the summary…
                     </p>
                   ) : (
                     <p className="font-serif text-[13.5px] leading-[1.85] text-[#2e261a]">
-                      {summary.text || 'Press Summarize to write a summary of this spread.'}
+                      {summaryText || 'Press Summarize to write a summary of this spread.'}
                     </p>
                   )}
                 </div>
@@ -523,17 +591,31 @@ export default function ReaderShell({ id }: { id: string }) {
       {/* bottom bar — playback and the page-changing strip, in their own space */}
       <footer className="h-16 shrink-0 border-t border-[#e3d8c1] bg-[#fbf7ec] flex items-center gap-3 px-4 overflow-x-auto">
         <button
-          onClick={() => void audio.toggle()}
+          onClick={() => voice.toggle('full')}
           className="p-3 rounded-full bg-amber-500 text-white hover:bg-amber-600 cursor-pointer disabled:opacity-60"
-          aria-label={audio.playing ? 'Pause the reading voice' : 'Listen to this page'}
-          disabled={audio.loading && !audio.playing}
+          aria-label={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause the reading voice' : 'Listen to this book'}
+          disabled={voice.state.status === 'preparing' && voice.state.program !== 'full'}
         >
-          {audio.loading && !audio.playing ? (
+          {voice.state.status === 'preparing' && voice.state.program === 'full' ? (
             <Loader2 className="w-5 h-5 animate-spin" />
-          ) : audio.playing ? (
+          ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
             <Pause className="w-5 h-5" />
           ) : (
             <Play className="w-5 h-5" />
+          )}
+        </button>
+        <button
+          onClick={() => voice.toggle('summary')}
+          className="p-3 rounded-full bg-blue-500 text-white hover:bg-blue-600 cursor-pointer disabled:opacity-60"
+          aria-label={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause the summary voice' : 'Listen to the summary'}
+          disabled={voice.state.status === 'preparing' && voice.state.program !== 'summary'}
+        >
+          {voice.state.status === 'preparing' && voice.state.program === 'summary' ? (
+            <Loader2 className="w-5 h-5 animate-spin" />
+          ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
+            <Pause className="w-5 h-5" />
+          ) : (
+            <Volume2 className="w-5 h-5" />
           )}
         </button>
         <Volume2 className="w-4 h-4 opacity-70 shrink-0" />

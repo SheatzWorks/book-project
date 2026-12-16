@@ -1,0 +1,272 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { pageAudio } from './pageAudio';
+
+/**
+ * Windowed, resumable voice for the reader.
+ *
+ * Only a six-page window around the current position is ever synthesized
+ * (present page first, then the page after it, then the rest of the window).
+ * Pausing keeps the position; pressing play resumes from exactly where the
+ * voice stopped — never from the start. When a page's audio finishes the
+ * reader advances automatically, and the next page was already synthesized
+ * in the background, so the turn is gapless.
+ *
+ * Two programs share one engine: `full` reads the book itself, `summary`
+ * reads AI summaries chunk by chunk (six pages per chunk, via the NIM proxy).
+ * Each program remembers its own position per book.
+ */
+
+export type VoiceProgram = 'full' | 'summary';
+export type VoiceStatus = 'idle' | 'preparing' | 'speaking' | 'paused';
+
+export interface VoiceState {
+  program: VoiceProgram | null;
+  status: VoiceStatus;
+  /** Page (full) or summary chunk (summary) the voice is on. */
+  position: number;
+  /** How many chunks/positions exist for the active program. */
+  total: number;
+}
+
+export const VOICE_WINDOW = 6;
+
+interface UseBookVoiceArgs {
+  pages: { paragraphs: string[] }[];
+  step: number;
+  voice: string;
+  speed: number;
+  /** Builds the text for a summary chunk; throws when the API is unavailable. */
+  getSummaryText: (chunkIndex: number) => Promise<string>;
+  summaryChunkCount: number;
+}
+
+const positionKey = (bookId: string, program: VoiceProgram) =>
+  `bibliotheca:voice:${bookId}:${program}:page`;
+
+function loadPosition(bookId: string, program: VoiceProgram): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(positionKey(bookId, program));
+    const n = raw ? Number(raw) : 0;
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function savePosition(bookId: string, program: VoiceProgram, page: number): void {
+  try {
+    window.localStorage.setItem(positionKey(bookId, program), String(page));
+  } catch {
+    // Storage unavailable — the session still resumes in memory.
+  }
+}
+
+export function useBookVoice({
+  pages,
+  step,
+  voice,
+  speed,
+  getSummaryText,
+  summaryChunkCount,
+}: UseBookVoiceArgs) {
+  const [state, setState] = useState<VoiceState>({
+    program: null,
+    status: 'idle',
+    position: 0,
+    total: 0,
+  });
+
+  const alive = useRef(true);
+  const pagesRef = useRef(pages);
+  const stepRef = useRef(step);
+  const voiceRef = useRef(voice);
+  const speedRef = useRef(speed);
+  const getSummaryTextRef = useRef(getSummaryText);
+  const summaryCountRef = useRef(summaryChunkCount);
+  const bookIdRef = useRef('');
+  const onAdvanceRef = useRef<(page: number) => void>(() => {});
+
+  // Mirrors for callbacks that fire long after render.
+  useEffect(() => {
+    pagesRef.current = pages;
+    stepRef.current = step;
+    voiceRef.current = voice;
+    speedRef.current = speed;
+    getSummaryTextRef.current = getSummaryText;
+    summaryCountRef.current = summaryChunkCount;
+  });
+
+  const programRef = useRef<VoiceProgram | null>(null);
+  const statusRef = useRef<VoiceStatus>('idle');
+  const positionRef = useRef(0);
+
+  const setStateSafe = (next: Partial<VoiceState>) => {
+    if (!alive.current) return;
+    setState((cur) => ({ ...cur, ...next }));
+  };
+
+  const textForPosition = (program: VoiceProgram, position: number): Promise<string> => {
+    if (program === 'full') {
+      const text = (pagesRef.current[position]?.paragraphs ?? []).join(' ').trim();
+      return Promise.resolve(text);
+    }
+    return getSummaryTextRef.current(position);
+  };
+
+  /** Synthesize (or serve from cache) the text at a position. */
+  const preparePosition = (program: VoiceProgram, position: number): Promise<Float32Array> => {
+    return textForPosition(program, position).then((text) => {
+      if (!text) return new Float32Array(0);
+      return pageAudio.prepare(text, voiceRef.current, speedRef.current);
+    });
+  };
+
+  /** Warm the window: present, next, then the rest of the six-page window. */
+  const warmWindow = (program: VoiceProgram, from: number) => {
+    const order =
+      program === 'full'
+        ? [from, from + 1, ...Array.from({ length: VOICE_WINDOW - 2 }, (_, i) => from + 2 + i)]
+        : [from];
+    for (const p of order) {
+      if (p < 0) continue;
+      if (program === 'full' && p >= pagesRef.current.length) break;
+      if (program === 'summary' && p >= summaryCountRef.current) break;
+      void preparePosition(program, p).catch(() => undefined);
+    }
+  };
+
+  const stopEngine = () => {
+    pageAudio.stop();
+    pageAudio.setOnEnded(null);
+  };
+
+  /** Play (or resume) the given program from its remembered position. */
+  const play = (program: VoiceProgram) => {
+    if (programRef.current === program && statusRef.current !== 'idle') return;
+    stopEngine();
+    programRef.current = program;
+    const total = program === 'full' ? pagesRef.current.length : summaryCountRef.current;
+    if (total === 0) {
+      setStateSafe({ program, status: 'idle', position: 0, total: 0 });
+      return;
+    }
+    // Resume from the saved position, clamped to what exists now.
+    const saved = Math.min(loadPosition(bookIdRef.current, program), total - 1);
+    positionRef.current = saved;
+    statusRef.current = 'preparing';
+    setStateSafe({ program, status: 'preparing', position: saved, total });
+
+    pageAudio.setOnEnded(() => {
+      if (!alive.current) return;
+      const prog = programRef.current;
+      if (!prog || statusRef.current !== 'speaking') return;
+      const st = prog === 'full' ? stepRef.current : 1;
+      const next = positionRef.current + st;
+      const limit = prog === 'full' ? pagesRef.current.length : summaryCountRef.current;
+      if (next >= limit) {
+        stopEngine();
+        statusRef.current = 'idle';
+        positionRef.current = 0;
+        if (bookIdRef.current) savePosition(bookIdRef.current, prog, 0);
+        setStateSafe({ status: 'idle', position: 0 });
+        return;
+      }
+      positionRef.current = next;
+      if (bookIdRef.current) savePosition(bookIdRef.current, prog, next);
+      setStateSafe({ position: next, status: 'preparing' });
+      if (prog === 'full') onAdvanceRef.current(next);
+      void speakPosition(prog, next);
+    });
+
+    warmWindow(program, saved);
+    void speakPosition(program, saved);
+  };
+
+  const speakPosition = async (program: VoiceProgram, position: number) => {
+    try {
+      const samples = await preparePosition(program, position);
+      if (!alive.current || programRef.current !== program) return;
+      if (statusRef.current !== 'preparing' && statusRef.current !== 'speaking') return;
+      if (samples.length === 0) {
+        // Nothing to speak here — skip forward so the voice never stalls.
+        const st = program === 'full' ? stepRef.current : 1;
+        const next = position + st;
+        const limit = program === 'full' ? pagesRef.current.length : summaryCountRef.current;
+        if (next >= limit) {
+          statusRef.current = 'idle';
+          setStateSafe({ status: 'idle' });
+          return;
+        }
+        positionRef.current = next;
+        setStateSafe({ position: next });
+        if (program === 'full') onAdvanceRef.current(next);
+        return speakPosition(program, next);
+      }
+      statusRef.current = 'speaking';
+      setStateSafe({ status: 'speaking' });
+      await pageAudio.play(samples);
+      // warmWindow already queued the rest of the window while this played.
+    } catch (err) {
+      if (!alive.current || programRef.current !== program) return;
+      stopEngine();
+      statusRef.current = 'idle';
+      setStateSafe({ status: 'idle' });
+    }
+  };
+
+  /** Pause keeps the position; play resumes from it. */
+  const toggle = (program: VoiceProgram) => {
+    if (programRef.current !== program) {
+      play(program);
+      return;
+    }
+    if (statusRef.current === 'speaking' || statusRef.current === 'preparing') {
+      stopEngine();
+      statusRef.current = 'paused';
+      if (bookIdRef.current) savePosition(bookIdRef.current, program, positionRef.current);
+      setStateSafe({ status: 'paused' });
+      return;
+    }
+    if (statusRef.current === 'paused') {
+      statusRef.current = 'preparing';
+      setStateSafe({ status: 'preparing' });
+      warmWindow(program, positionRef.current);
+      void speakPosition(program, positionRef.current);
+    }
+  };
+
+  const stop = () => {
+    stopEngine();
+    if (bookIdRef.current && programRef.current) {
+      savePosition(bookIdRef.current, programRef.current, positionRef.current);
+    }
+    programRef.current = null;
+    statusRef.current = 'idle';
+    positionRef.current = 0;
+    setStateSafe({ program: null, status: 'idle', position: 0 });
+  };
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      pageAudio.stop();
+      pageAudio.setOnEnded(null);
+    };
+  }, []);
+
+  // Remember which book is open so positions persist per volume.
+  const rememberBook = (bookId: string) => {
+    bookIdRef.current = bookId;
+  };
+
+  // The reader installs this so the voice can move the visible page.
+  const setOnAdvance = (fn: (page: number) => void) => {
+    onAdvanceRef.current = fn;
+  };
+
+  return { state, play, toggle, stop, rememberBook, setOnAdvance };
+}

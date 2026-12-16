@@ -79,6 +79,11 @@ class PageAudio {
     this.stopSource();
   }
 
+  /** Install (or clear) the callback fired when playback finishes naturally. */
+  setOnEnded(fn: (() => void) | null) {
+    this.onEnded = fn;
+  }
+
   dispose() {
     this.stop();
     this.worker?.terminate();

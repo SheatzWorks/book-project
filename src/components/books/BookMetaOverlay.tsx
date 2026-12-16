@@ -2,8 +2,9 @@
 
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { BookItem } from '@/types/book';
-import { prefetchBookPages } from '@/lib/useGutenbergPages';
+import { prefetchBookPages, useGutenbergPages } from '@/lib/useGutenbergPages';
 import { getKittenVoice } from '@/lib/ai/kittenClient';
+import { pageAudio } from '@/lib/reader/pageAudio';
 import {
   BookOpen,
   ChevronLeft,
@@ -82,75 +83,151 @@ export function BookMetaOverlay({
   const [showSummary, setShowSummary] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [ttsState, setTtsState] = useState<'idle' | 'preparing' | 'speaking'>('idle');
-  const [ttsProgress, setTtsProgress] = useState<{ stage: string; loaded: number; total: number } | null>(null);
   const shareTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ttsAbortRef = React.useRef<AbortController | null>(null);
 
-  useEffect(
-    () => () => {
-      if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
-      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+  // The volume whose text the voice reads (the one open in 3D when reading).
+  const voiceBook = readingBook ?? activeBook;
+  const { pages: voicePages } = useGutenbergPages(voiceBook);
+  const [voiceState, setVoiceState] = useState<'idle' | 'preparing' | 'speaking' | 'paused'>('idle');
+  const voicePosRef = React.useRef(0);
+  const voiceStatusRef = React.useRef<'idle' | 'preparing' | 'speaking' | 'paused'>('idle');
+  const voiceStepRef = React.useRef(2);
+  const voicePagesRef = React.useRef(voicePages);
+  const aliveRef = React.useRef(true);
+
+  useEffect(() => {
+    voicePagesRef.current = voicePages;
+  }, [voicePages]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      pageAudio.stop();
+      pageAudio.setOnEnded(null);
+    };
+  }, []);
+
+  const voicePosKey = (bookId: string) => `bibliotheca:voice:${bookId}:full:page`;
+
+  const loadVoicePos = useCallback((bookId: string): number => {
+    try {
+      const raw = window.localStorage.getItem(voicePosKey(bookId));
+      const n = raw ? Number(raw) : 0;
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    } catch {
+      return 0;
+    }
+  }, []);
+
+  const saveVoicePos = useCallback((bookId: string, pos: number) => {
+    try {
+      window.localStorage.setItem(voicePosKey(bookId), String(pos));
+    } catch {
+      // Storage unavailable — the session still resumes in memory.
+    }
+  }, []);
+
+  const setVoiceStatus = useCallback((s: 'idle' | 'preparing' | 'speaking' | 'paused') => {
+    voiceStatusRef.current = s;
+    setVoiceState(s);
+  }, []);
+
+  const speakVoiceAtRef = React.useRef<(pos: number) => Promise<void>>(async () => {});
+
+  const speakVoiceAt = useCallback(
+    async (pos: number) => {
+      const pages = voicePagesRef.current;
+      const text = (pages[pos]?.paragraphs ?? []).join(' ').trim();
+      if (!text) {
+        // Nothing here — move on so the voice never stalls.
+        const next = pos + voiceStepRef.current;
+        if (next >= pages.length) {
+          setVoiceStatus('idle');
+          return;
+        }
+        voicePosRef.current = next;
+        return speakVoiceAtRef.current(next);
+      }
+      setVoiceStatus('preparing');
+      try {
+        const samples = await pageAudio.prepare(text, 'expr-voice-3-f', 1);
+        if (!aliveRef.current || voiceStatusRef.current === 'idle') return;
+        if (samples.length === 0) {
+          const next = pos + voiceStepRef.current;
+          if (next >= pages.length) {
+            setVoiceStatus('idle');
+            return;
+          }
+          voicePosRef.current = next;
+          return speakVoiceAtRef.current(next);
+        }
+        setVoiceStatus('speaking');
+        await pageAudio.play(samples);
+      } catch {
+        if (aliveRef.current) setVoiceStatus('idle');
+      }
     },
-    []
+    [setVoiceStatus]
   );
 
-  // Read aloud full book (streams from current page)
-  const handleReadAloud = useCallback(async () => {
-    const client = getKittenVoice();
-    const openBook = readingBook ?? activeBook;
-    
-    if (ttsState !== 'idle') {
-      client.stop();
-      setTtsState('idle');
-      setTtsProgress(null);
+  useEffect(() => {
+    speakVoiceAtRef.current = speakVoiceAt;
+  }, [speakVoiceAt]);
+
+  // Read the book aloud — windowed (six pages), resumable, auto-advancing.
+  const handleReadAloud = useCallback(() => {
+    const book = voiceBook;
+    if (!book?.gutenbergId) return;
+    const pages = voicePagesRef.current;
+    if (pages.length === 0) return;
+
+    if (voiceStatusRef.current === 'speaking' || voiceStatusRef.current === 'preparing') {
+      // Pause: keep the position so play resumes where it stopped.
+      pageAudio.stop();
+      pageAudio.setOnEnded(null);
+      saveVoicePos(book.id, voicePosRef.current);
+      setVoiceStatus('paused');
       return;
     }
-    
-    if (!openBook.gutenbergId) return;
-    
-    try {
-      const response = await fetch(`/api/gutenberg?id=${openBook.gutenbergId}`);
-      const data = await response.json();
-      if (!data.text) throw new Error('Could not fetch full text');
-      
-      const fullText = data.text;
-      // Find current page position in text
-      const pages = fullText.split('\n\n'); // rough split
-      const currentPageText = pages.slice(currentSpread).join('\n\n');
-      
-      setTtsProgress(null);
-      setTtsState('preparing');
-      
-      const abortController = new AbortController();
-      ttsAbortRef.current = abortController;
-      
-      const handle = client.speakStream(currentPageText, {
-        onProgress: (progress) => {
-          setTtsProgress(progress);
-        },
-        onPlaybackStart: () => {
-          setTtsState('speaking');
-        },
-      });
-      
-      try {
-        await handle.finished;
-      } catch (err) {
-        if ((err as Error)?.name !== 'AbortError') {
-          console.error('TTS error:', err);
-        }
-      } finally {
-        setTtsState('idle');
-        setTtsProgress(null);
+
+    // Play (or resume from the saved position).
+    pageAudio.stop();
+    const saved = Math.min(loadVoicePos(book.id), pages.length - 1);
+    voicePosRef.current = saved;
+    setVoiceStatus('preparing');
+
+    pageAudio.setOnEnded(() => {
+      if (!aliveRef.current) return;
+      if (voiceStatusRef.current !== 'speaking') return;
+      const next = voicePosRef.current + voiceStepRef.current;
+      const limit = voicePagesRef.current.length;
+      if (next >= limit) {
+        pageAudio.stop();
+        pageAudio.setOnEnded(null);
+        saveVoicePos(book.id, 0);
+        voicePosRef.current = 0;
+        setVoiceStatus('idle');
+        return;
       }
-    } catch (err) {
-      console.error('Read aloud error:', err);
-      setTtsState('idle');
-      setTtsProgress(null);
+      voicePosRef.current = next;
+      saveVoicePos(book.id, next);
+      // Warm the rest of the six-page window while this page plays.
+      for (let i = next + 1; i < Math.min(next + 6, limit); i++) {
+        const t = (voicePagesRef.current[i]?.paragraphs ?? []).join(' ').trim();
+        if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1).catch(() => undefined);
+      }
+      void speakVoiceAt(next);
+    });
+
+    // Warm the window: present page first, then the next five.
+    for (let i = saved; i < Math.min(saved + 6, pages.length); i++) {
+      const t = (pages[i]?.paragraphs ?? []).join(' ').trim();
+      if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1).catch(() => undefined);
     }
-  }, [activeBook, readingBook, currentSpread, ttsState]);
+    void speakVoiceAt(saved);
+  }, [voiceBook, loadVoicePos, saveVoicePos, setVoiceStatus, speakVoiceAt]);
 
   const handleNextSpread = useCallback(() => onNextSpread?.(), [onNextSpread]);
   const handlePrevSpread = useCallback(() => onPrevSpread?.(), [onPrevSpread]);
@@ -244,21 +321,23 @@ export function BookMetaOverlay({
             {readingBook?.gutenbergId && (
               <button
                 onClick={handleReadAloud}
-                aria-expanded={ttsState !== 'idle'}
+                aria-expanded={voiceState !== 'idle'}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all active:scale-95 cursor-pointer ${
-                  ttsState !== 'idle'
+                  voiceState !== 'idle'
                     ? 'bg-amber-500/20 border-amber-600/40 text-amber-800'
                     : 'bg-black/5 hover:bg-black/10 border-neutral-700/60 text-neutral-300 hover:text-amber-700'
                 }`}
-                title={ttsState === 'idle' ? 'Read this book aloud (streams from current page)' : 'Stop reading aloud'}
+                title={voiceState === 'idle' ? 'Read this book aloud (resumes where you left off)' : voiceState === 'paused' ? 'Resume reading aloud' : 'Pause reading aloud'}
               >
-                {ttsState === 'idle' ? (
+                {voiceState === 'idle' ? (
+                  <Mic className="w-3.5 h-3.5 text-amber-600" />
+                ) : voiceState === 'paused' ? (
                   <Mic className="w-3.5 h-3.5 text-amber-600" />
                 ) : (
                   <MicOff className="w-3.5 w-3.5 text-amber-600" />
                 )}
                 <span className="hidden sm:inline">
-                  {ttsState === 'idle' ? 'Read Aloud' : 'Stop'}
+                  {voiceState === 'idle' ? 'Read Aloud' : voiceState === 'paused' ? 'Resume' : 'Pause'}
                 </span>
               </button>
             )}
@@ -488,18 +567,16 @@ export function BookMetaOverlay({
           />
         </div>
 
-        {/* TTS progress indicator */}
-        {ttsState === 'preparing' && (
+        {/* Voice progress indicator */}
+        {voiceState === 'preparing' && (
           <div className="flex items-center gap-2 text-xs text-neutral-600">
             <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
             Preparing voice…
           </div>
         )}
-        {ttsState === 'speaking' && ttsProgress && (
+        {voiceState === 'speaking' && (
           <div className="flex items-center gap-2 text-xs text-neutral-600">
-            <span>{ttsProgress.stage === 'speak' && ttsProgress.total > 0
-              ? `Speaking ${Math.min(ttsProgress.loaded + 1, ttsProgress.total)}/${ttsProgress.total}`
-              : 'Speaking…'}</span>
+            <span>Speaking…</span>
           </div>
         )}
       </div>

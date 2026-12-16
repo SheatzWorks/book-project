@@ -1,21 +1,18 @@
 'use client';
 
 /**
- * The on-device summary card shown while a volume is open in the 3D reader.
+ * The summary card shown while a volume is open in the 3D reader.
  *
- * Two models are local: Falconsai T5 (39 MB) writes the summary, Kitten TTS
- * reads it aloud. The first run downloads the weights once; later runs are
- * instant and work offline.
- *
- * Streaming: summary appears chunk-by-chunk as the model generates it.
- * TTS streaming: audio plays as soon as each chunk is synthesized.
+ * Summaries are written by NVIDIA NIM (Nemotron 3.5 Lightning) through the
+ * /api/summary proxy — six pages at a time, with a running continuation note
+ * so later chunks stay consistent with earlier ones. Kitten TTS reads the
+ * finished summary aloud on this device.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Sparkles, Square, Volume2, X, Loader2 } from 'lucide-react';
 import type { BookItem } from '@/types/book';
-import { summarizeBookStreamProportional } from '@/lib/ai/summarizerClient';
-import { buildSummaryInput } from '@/lib/ai/summaryPrompt';
-import { SUMMARIZER_LABEL, SUMMARIZER_SIZE } from '@/lib/ai/summarizerCore';
+import { summarizeBookChunks } from '@/lib/ai/nimSummary';
+import { useGutenbergPages } from '@/lib/useGutenbergPages';
 import { getKittenVoice } from '@/lib/ai/kittenClient';
 import { readSummary, writeSummary } from '@/lib/ai/summaryCache';
 
@@ -33,14 +30,17 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
   const [streamingSummary, setStreamingSummary] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [download, setDownload] = useState<{ label: string; percent: number | null } | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
   const [voiceProgress, setVoiceProgress] = useState<{ stage: string; loaded: number; total: number } | null>(null);
   const [ttsStreaming, setTtsStreaming] = useState(false);
 
   const mounted = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
-  const streamingAbortRef = useRef<AbortController | null>(null);
+
+  const { pages } = useGutenbergPages(book);
+  const totalPages = pages.length;
+  const chunkCount = Math.max(1, Math.ceil(totalPages / 6));
 
   // Load cached summary on book change
   useEffect(() => {
@@ -52,7 +52,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       setSummary(cached?.text ?? '');
       setPhase(cached ? 'done' : 'idle');
       setError(null);
-      setDownload(null);
+      setProgress(null);
       setStreamingSummary('');
       setIsStreaming(false);
     }, 0);
@@ -61,7 +61,6 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       clearTimeout(timer);
       mounted.current = false;
       abortRef.current?.abort();
-      streamingAbortRef.current?.abort();
       getKittenVoice().stop();
     };
   }, [book.id]);
@@ -77,22 +76,17 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
     if (busy) return;
 
     abortRef.current?.abort();
-    streamingAbortRef.current?.abort();
-
     getKittenVoice().stop();
     setVoiceState('idle');
     setError(null);
-    setDownload(null);
+    setProgress(null);
     setSummary('');
     setStreamingSummary('');
     setPhase('preparing');
     setIsStreaming(false);
 
     try {
-      // Chapter-aware sample of the whole book (not just the opening pages).
-      const input = await buildSummaryInput(book);
-      if (!mounted.current) return;
-      if (!input) throw new Error('There is nothing to summarize yet.');
+      if (totalPages < 2) throw new Error('The full text is not available for this volume yet.');
 
       setPhase('generating');
       setIsStreaming(true);
@@ -101,36 +95,21 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       abortRef.current = controller;
 
       let last = '';
-      for await (const step of summarizeBookStreamProportional(
-        { title: book.title, author: book.author, excerpt: input.excerpt },
-        (p) => {
-          if (!mounted.current) return;
-          if (p.stage === 'download') {
-            setDownload({
-              label: 'Downloading the on-device model (one time)',
-              percent:
-                p.total > 0
-                  ? Math.min(100, Math.round((p.loaded / p.total) * 100))
-                  : null,
-            });
-          }
-        },
-        controller.signal
+      let done = 0;
+      for await (const chunk of summarizeBookChunks(
+        pages,
+        { title: book.title, author: book.author },
+        { chunkPages: 6, signal: controller.signal }
       )) {
         if (!mounted.current) break;
-        last = step.text;
-        setStreamingSummary(step.text);
-        setDownload({
-          label:
-            step.total > 0
-              ? `Writing the summary (passage ${step.done} of ${step.total})`
-              : 'Writing the summary on this device…',
-          percent: null,
-        });
+        done += 1;
+        last = chunk.text;
+        setStreamingSummary(last);
+        setProgress({ done, total: chunkCount });
       }
 
       if (!mounted.current) return;
-      if (!last) throw new Error('The model returned an empty summary. Try again.');
+      if (!last) throw new Error('The summarizer returned an empty summary. Try again.');
 
       writeSummary(book.id, last);
       setSummary(last);
@@ -144,9 +123,9 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       setPhase('error');
       setIsStreaming(false);
     } finally {
-      if (mounted.current) setDownload(null);
+      if (mounted.current) setProgress(null);
     }
-  }, [book, busy]);
+  }, [book, busy, pages, totalPages, chunkCount]);
 
   const handleVoice = useCallback(async () => {
     const client = getKittenVoice();
@@ -189,7 +168,6 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
     }
   }, [summary, streamingSummary, voiceState]);
 
-  const downloadDetail = download?.percent != null ? `${download.percent}%` : null;
   const voiceLabel =
     voiceState === 'preparing'
       ? voiceProgress?.stage === 'speak' && voiceProgress.total > 0
@@ -204,7 +182,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
   return (
     <section
       className="pointer-events-auto flex max-h-[min(70vh,32rem)] w-full flex-col gap-3 overflow-y-auto rounded-2xl editorial-glass border border-neutral-800/70 p-4 shadow-2xl"
-      aria-label="On-device book summary"
+      aria-label="Book summary"
     >
       <header className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -213,7 +191,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
           </div>
           <div className="min-w-0">
             <h5 className="truncate font-serif text-sm font-medium text-[#2e261a]">
-              On-device summary
+              Summary
             </h5>
             <p className="truncate text-[11px] text-neutral-500">
               {book.title} · {book.author}
@@ -232,9 +210,8 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       <div className="flex flex-col gap-2" aria-live="polite">
         {phase === 'idle' && !summary && (
           <p className="text-xs leading-relaxed text-neutral-600">
-            A private literary summary, written on this device by {SUMMARIZER_LABEL} and
-            read aloud by Kitten TTS. The summary model ({SUMMARIZER_SIZE}) downloads
-            once, then everything works offline.
+            A literary summary written by Nemotron 3.5 Lightning (NVIDIA NIM), six pages at
+            a time, and read aloud by Kitten TTS on this device.
           </p>
         )}
 
@@ -249,21 +226,10 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 text-xs text-neutral-600">
               <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-600 border-t-transparent" />
-              {download ? download.label : 'Writing the summary on this device…'}
-              {downloadDetail && (
-                <span className="ml-auto font-mono text-[10px] text-amber-700">
-                  {downloadDetail}
-                </span>
-              )}
+              {progress
+                ? `Writing the summary (part ${progress.done} of ${progress.total})`
+                : 'Writing the summary…'}
             </div>
-            {download?.percent != null && (
-              <div className="h-1 w-full overflow-hidden rounded-full bg-black/10">
-                <div
-                  className="h-full rounded-full bg-amber-600 transition-[width] duration-300"
-                  style={{ width: `${download.percent}%` }}
-                />
-              </div>
-            )}
             <div className="flex flex-col gap-1.5 pt-1">
               <span className="h-2.5 w-full animate-pulse rounded bg-black/10" />
               <span className="h-2.5 w-11/12 animate-pulse rounded bg-black/10" />
@@ -328,7 +294,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       </div>
 
       <p className="flex items-center gap-1.5 text-[10px] leading-relaxed text-neutral-500">
-        Generated locally by {SUMMARIZER_LABEL} · Voice by Kitten TTS. Nothing leaves this device.
+        Summary by Nemotron 3.5 Lightning (NVIDIA NIM) · Voice by Kitten TTS.
       </p>
     </section>
   );
