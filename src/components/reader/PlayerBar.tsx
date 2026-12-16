@@ -87,21 +87,26 @@ export function PlayerBar({
   // Poll the live playback position each frame — cheap, and it keeps the
   // scrubber moving without involving the reader's React state.
   useEffect(() => {
-    if (state === 'idle') {
-      setProgress(null);
-      return;
-    }
+    if (state === 'idle') return;
+    let alive = true;
     const tick = () => {
+      if (!alive) return;
       setProgress(getProgress());
       frameRef.current = requestAnimationFrame(tick);
     };
     frameRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frameRef.current);
+    return () => {
+      alive = false;
+      cancelAnimationFrame(frameRef.current);
+    };
   }, [state, getProgress]);
 
-  const pageRatio = progress?.pageRatio ?? 0;
-  const elapsed = progress?.elapsedSeconds ?? 0;
-  const total = progress?.totalSeconds ?? 0;
+  // The live read-out derives from the polling state; while idle the last
+  // polled value is hidden rather than cleared synchronously in the effect.
+  const live = state === 'idle' ? null : progress;
+  const pageRatio = live?.pageRatio ?? 0;
+  const elapsed = live?.elapsedSeconds ?? 0;
+  const total = live?.totalSeconds ?? 0;
   const overall = totalPages > 0 ? ((cursor + pageRatio) / totalPages) * 100 : 0;
   const canTurn = totalPages > 1 && state !== 'loading';
 
