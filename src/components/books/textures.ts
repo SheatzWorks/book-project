@@ -516,7 +516,7 @@ export function createOpenPageTexture(
     const contentWidth = 1600 - leftMargin - rightMargin;
 
     // 4. Running Header
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#1f2937';
     ctx.font = 'bold 28px "Georgia", serif';
     ctx.textAlign = isLeftPage ? 'left' : 'right';
     const headerX = isLeftPage ? leftMargin : 1600 - rightMargin;
@@ -640,7 +640,10 @@ export function createOpenPageTexture(
       lines.reduce((h, line) => h + lh + (line.paraEnd ? lh * PARAGRAPH_GAP : 0), 0);
 
     // Start at comfortable reading size; step down only if the page overflows.
-    const candidates = [88, 82, 76, 70, 64];
+    // The extra small sizes are a safety net: pagination already packs pages to
+    // fit at 64px, but a page with unusually long words must never lose its last
+    // lines (they used to be silently dropped below the page bottom).
+    const candidates = [88, 82, 76, 70, 64, 58, 52];
     let fontSize = candidates[0];
     let lineHeight = Math.round(fontSize * LINE_RATIO);
     let lines = layoutParagraphs(fontSize);
@@ -661,7 +664,7 @@ export function createOpenPageTexture(
       lines = candidate;
     }
 
-    ctx.fillStyle = '#0a0f1d';
+    ctx.fillStyle = '#08090c';
     ctx.font = `normal ${fontSize}px ${FONT_STACK}`;
     ctx.textAlign = 'left';
     const spaceWidth = ctx.measureText(' ').width;
@@ -720,4 +723,3 @@ export function createOpenPageTexture(
   texture.anisotropy = 16;
   return setPageTexture(cacheKey, texture);
 }
-
