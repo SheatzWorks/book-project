@@ -110,7 +110,10 @@ export function useBookVoice({
 
   const textForPosition = (program: VoiceProgram, position: number): Promise<string> => {
     if (program === 'full') {
-      const text = (pagesRef.current[position]?.paragraphs ?? []).join(' ').trim();
+      // Read both pages of the spread (left + right) as one continuous text.
+      const left = pagesRef.current[position]?.paragraphs ?? [];
+      const right = pagesRef.current[position + 1]?.paragraphs ?? [];
+      const text = [...left, ...right].join(' ').trim();
       return Promise.resolve(text);
     }
     return getSummaryTextRef.current(position);
@@ -155,9 +158,26 @@ export function useBookVoice({
     }
     // Resume from the saved position, clamped to what exists now.
     const saved = Math.min(loadPosition(bookIdRef.current, program), total - 1);
-    positionRef.current = saved;
+    startProgram(program, saved, total);
+  };
+
+  /** Play the summary program starting at a specific chunk (generate then read). */
+  const playSummaryAt = (chunkIndex: number) => {
+    stopEngine();
+    programRef.current = 'summary';
+    const total = summaryCountRef.current;
+    if (total === 0) {
+      setStateSafe({ program: 'summary', status: 'idle', position: 0, total: 0 });
+      return;
+    }
+    const clamped = Math.min(Math.max(0, chunkIndex), total - 1);
+    startProgram('summary', clamped, total);
+  };
+
+  const startProgram = (program: VoiceProgram, startAt: number, total: number) => {
+    positionRef.current = startAt;
     statusRef.current = 'preparing';
-    setStateSafe({ program, status: 'preparing', position: saved, total });
+    setStateSafe({ program, status: 'preparing', position: startAt, total });
 
     pageAudio.setOnEnded(() => {
       if (!alive.current) return;
@@ -181,8 +201,8 @@ export function useBookVoice({
       void speakPosition(prog, next);
     });
 
-    warmWindow(program, saved);
-    void speakPosition(program, saved);
+    warmWindow(program, startAt);
+    void speakPosition(program, startAt);
   };
 
   const speakPosition = async (program: VoiceProgram, position: number) => {
@@ -268,5 +288,5 @@ export function useBookVoice({
     onAdvanceRef.current = fn;
   };
 
-  return { state, play, toggle, stop, rememberBook, setOnAdvance };
+  return { state, play, playSummaryAt, toggle, stop, rememberBook, setOnAdvance };
 }

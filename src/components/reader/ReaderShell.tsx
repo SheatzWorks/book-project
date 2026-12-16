@@ -37,9 +37,9 @@ import {
   SINGLE_PAGE_MAX_WIDTH,
 } from '@/components/books/OpenBook3D';
 import { useBookVoice } from '@/lib/reader/useBookVoice';
+import { useSpreadSummaries, SUMMARY_CHUNK_PAGES } from '@/lib/reader/useSpreadSummaries';
 import { loadReadingPosition, saveReadingPosition } from '@/lib/readingProgress';
 import { readReaderHandoff } from '@/lib/readerHandoff';
-import { summarizeChunk } from '@/lib/ai/nimSummary';
 
 type PanelTab = 'summary' | 'contents' | 'search';
 
@@ -70,7 +70,7 @@ export default function ReaderShell({ id }: { id: string }) {
   const [showPanel, setShowPanel] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab>('summary');
   const [query, setQuery] = useState('');
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(1.5);
   // Narrow stage: the 3D volume reads one page at a time (step of 1).
   const [singlePage, setSinglePage] = useState(false);
   // 3D page-turn signals: relative flips from the bar / auto-advance, and
@@ -216,52 +216,7 @@ export default function ReaderShell({ id }: { id: string }) {
 
   // --- voice + summary -------------------------------------------------
   // Six pages per summary chunk — the same windowed cadence as the voice.
-  const SUMMARY_CHUNK_PAGES = 6;
-  const summaryChunkCount = Math.max(0, Math.ceil(total / SUMMARY_CHUNK_PAGES));
-
-  const summaryCacheRef = useRef<Map<number, string>>(new Map());
-  const summaryErrorsRef = useRef<Map<number, string>>(new Map());
-
-  const getSummaryText = useCallback(
-    async (chunkIndex: number): Promise<string> => {
-      const cached = summaryCacheRef.current.get(chunkIndex);
-      if (cached) return cached;
-
-      const start = chunkIndex * SUMMARY_CHUNK_PAGES;
-      const end = Math.min(start + SUMMARY_CHUNK_PAGES, pages.length);
-      const parts: string[] = [];
-      for (let i = start; i < end; i++) {
-        const text = (pages[i]?.paragraphs ?? []).join(' ').trim();
-        if (text) parts.push(text);
-      }
-      const chunk = parts.join(' ').replace(/\s+/g, ' ').trim();
-      if (!chunk) return '';
-
-      // Running continuation note from earlier chunks for coherence.
-      let continuation = '';
-      for (let i = 0; i < chunkIndex; i++) {
-        const prev = summaryCacheRef.current.get(i);
-        if (prev) continuation = (continuation ? `${continuation} ` : '') + prev;
-      }
-      if (continuation.length > 3000) continuation = continuation.slice(-3000);
-
-      try {
-        const text = await summarizeChunk({
-          title: book?.title ?? '',
-          author: book?.author,
-          chunk: chunk.slice(0, 9000),
-          continuation,
-        });
-        summaryCacheRef.current.set(chunkIndex, text);
-        return text;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Summary unavailable.';
-        summaryErrorsRef.current.set(chunkIndex, msg);
-        throw err;
-      }
-    },
-    [pages, book]
-  );
+  const { getSummaryText, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
 
   const voice = useBookVoice({
     pages,
@@ -303,10 +258,12 @@ export default function ReaderShell({ id }: { id: string }) {
     try {
       const text = await getSummaryText(chunkIndex);
       setSummaryState({ page, text, error: '', busy: false });
+      // Generate then read: start the summary voice at this chunk.
+      voice.playSummaryAt(chunkIndex);
     } catch (err) {
       setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false });
     }
-  }, [book, page, getSummaryText]);
+  }, [book, page, getSummaryText, voice]);
 
   const summaryText = summaryState.page === page ? summaryState.text : '';
   const summaryError = summaryState.page === page ? summaryState.error : '';

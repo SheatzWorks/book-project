@@ -139,7 +139,10 @@ export function BookMetaOverlay({
   const speakVoiceAt = useCallback(
     async (pos: number) => {
       const pages = voicePagesRef.current;
-      const text = (pages[pos]?.paragraphs ?? []).join(' ').trim();
+      // Read both pages of the spread (left + right) as one continuous text.
+      const left = pages[pos]?.paragraphs ?? [];
+      const right = pages[pos + 1]?.paragraphs ?? [];
+      const text = [...left, ...right].join(' ').trim();
       if (!text) {
         // Nothing here — move on so the voice never stalls.
         const next = pos + voiceStepRef.current;
@@ -152,7 +155,7 @@ export function BookMetaOverlay({
       }
       setVoiceStatus('preparing');
       try {
-        const samples = await pageAudio.prepare(text, 'expr-voice-3-f', 1);
+        const samples = await pageAudio.prepare(text, 'expr-voice-3-f', 1.5);
         if (!aliveRef.current || voiceStatusRef.current === 'idle') return;
         if (samples.length === 0) {
           const next = pos + voiceStepRef.current;
@@ -213,18 +216,24 @@ export function BookMetaOverlay({
       }
       voicePosRef.current = next;
       saveVoicePos(book.id, next);
-      // Warm the rest of the six-page window while this page plays.
-      for (let i = next + 1; i < Math.min(next + 6, limit); i++) {
-        const t = (voicePagesRef.current[i]?.paragraphs ?? []).join(' ').trim();
-        if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1).catch(() => undefined);
+      // Warm the rest of the six-page window while this spread plays.
+      // Each position is a spread (two pages read together), so warm the
+      // spread texts at the next positions.
+      for (let i = next + voiceStepRef.current; i < Math.min(next + voiceStepRef.current * 6, limit); i += voiceStepRef.current) {
+        const left = voicePagesRef.current[i]?.paragraphs ?? [];
+        const right = voicePagesRef.current[i + 1]?.paragraphs ?? [];
+        const t = [...left, ...right].join(' ').trim();
+        if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1.5).catch(() => undefined);
       }
       void speakVoiceAt(next);
     });
 
-    // Warm the window: present page first, then the next five.
-    for (let i = saved; i < Math.min(saved + 6, pages.length); i++) {
-      const t = (pages[i]?.paragraphs ?? []).join(' ').trim();
-      if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1).catch(() => undefined);
+    // Warm the window: present spread first, then the next five spreads.
+    for (let i = saved; i < Math.min(saved + voiceStepRef.current * 6, pages.length); i += voiceStepRef.current) {
+      const left = pages[i]?.paragraphs ?? [];
+      const right = pages[i + 1]?.paragraphs ?? [];
+      const t = [...left, ...right].join(' ').trim();
+      if (t) void pageAudio.prepare(t, 'expr-voice-3-f', 1.5).catch(() => undefined);
     }
     void speakVoiceAt(saved);
   }, [voiceBook, loadVoicePos, saveVoicePos, setVoiceStatus, speakVoiceAt]);

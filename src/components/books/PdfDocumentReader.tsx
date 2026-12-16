@@ -7,6 +7,8 @@ import { PageContent } from './textures';
 import { useModalTransition, useScrollLock, useFocusTrap } from '@/lib/ui-hooks';
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
 import { loadReadingPosition, saveReadingPosition } from '@/lib/readingProgress';
+import { useBookVoice } from '@/lib/reader/useBookVoice';
+import { useSpreadSummaries } from '@/lib/reader/useSpreadSummaries';
 import {
   X,
   ChevronLeft,
@@ -19,6 +21,10 @@ import {
   Columns,
   Square,
   List,
+  Play,
+  Pause,
+  Volume2,
+  Loader2,
 } from 'lucide-react';
 
 interface PdfDocumentReaderProps {
@@ -68,6 +74,27 @@ export function PdfDocumentReader({
   // Real full text for Project Gutenberg volumes; generated archival
   // pages otherwise (or while the full text is still loading).
   const { pages } = useGutenbergPages(book);
+
+  // Audio: the same windowed, resumable voice engine as the full reader —
+  // full book and summary programs, both reading two-page spreads.
+  const { getSummaryText, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
+  const voice = useBookVoice({
+    pages,
+    step: viewMode === 'double' ? 2 : 1,
+    voice: 'expr-voice-3-f',
+    speed: 1.5,
+    getSummaryText,
+    summaryChunkCount,
+  });
+  React.useEffect(() => {
+    if (book) voice.rememberBook(book.id);
+  }, [book, voice]);
+  React.useEffect(() => {
+    voice.setOnAdvance((nextPage: number) => {
+      // The voice counts pages from 0; the PDF reader counts from 1.
+      setCurrentPage(Math.max(1, nextPage + 1));
+    });
+  }, [voice]);
 
   const totalPages = pages.length;
   const pdfUrl = book ? getBookPdfUrl(book) : '#';
@@ -419,8 +446,38 @@ export function PdfDocumentReader({
 
       {/* 3. PDF FOOTER PAGINATION BAR */}
       <footer className="h-12 bg-[#faf6ea] border-t border-[#e3d8c1] px-4 flex items-center justify-between gap-3 text-xs text-neutral-400 shrink-0">
-        {/* Left: Quick Switcher to 3D */}
+        {/* Left: Audio controls + Quick Switcher to 3D */}
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => voice.toggle('full')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+            title={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause reading' : 'Read this book aloud (resumes where you left off)'}
+            disabled={voice.state.status === 'preparing' && voice.state.program !== 'full'}
+          >
+            {voice.state.status === 'preparing' && voice.state.program === 'full' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
+              <Square className="w-3.5 h-3.5" />
+            ) : (
+              <Play className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">{voice.state.status === 'paused' && voice.state.program === 'full' ? 'Resume' : 'Full Book'}</span>
+          </button>
+          <button
+            onClick={() => voice.toggle('summary')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500 hover:bg-blue-600 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+            title={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause summary reading' : 'Listen to the summary (generates it first)'}
+            disabled={voice.state.status === 'preparing' && voice.state.program !== 'summary'}
+          >
+            {voice.state.status === 'preparing' && voice.state.program === 'summary' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
+              <Square className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">{voice.state.status === 'paused' && voice.state.program === 'summary' ? 'Resume' : 'Summary'}</span>
+          </button>
           {onSwitchTo3D && (
             <button
               onClick={() => {
