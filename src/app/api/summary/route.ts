@@ -15,6 +15,12 @@ const NIM_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const NIM_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
 const MAX_CHUNK_CHARS = 9000;
 
+// Nemotron is a reasoning model: it spends a large hidden budget on
+// reasoning_content before writing the answer. A small max_tokens leaves
+// nothing for the summary itself (finish_reason=length, empty content).
+// 4096 measured to comfortably fit reasoning plus a 3-5 sentence summary.
+const MAX_OUTPUT_TOKENS = 4096;
+
 const SYSTEM_PROMPT =
   'You are a precise literary summarizer. Summarize the given passage of the book ' +
   'faithfully and concisely in plain prose. Keep only facts, names and events that ' +
@@ -84,7 +90,7 @@ export async function POST(req: NextRequest) {
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: user },
         ],
-        max_tokens: 512,
+        max_tokens: MAX_OUTPUT_TOKENS,
         temperature: 0.2,
         top_p: 0.9,
         stream: false,
@@ -105,11 +111,17 @@ export async function POST(req: NextRequest) {
     }
 
     const data = (await upstream.json()) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
     };
-    const text = (data.choices?.[0]?.message?.content ?? '').trim();
+    const choice = data.choices?.[0];
+    const text = (choice?.message?.content ?? '').trim();
     if (!text) {
-      return NextResponse.json({ error: 'The summarizer returned an empty summary.' }, { status: 502 });
+      // Nemotron can exhaust its token budget purely on hidden reasoning.
+      const detail =
+        choice?.finish_reason === 'length'
+          ? 'The summarizer used its whole budget thinking and wrote nothing — try again.'
+          : 'The summarizer returned an empty summary.';
+      return NextResponse.json({ error: detail }, { status: 502 });
     }
     return NextResponse.json({ text });
   } catch (err) {
