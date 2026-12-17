@@ -225,7 +225,7 @@ export default function ReaderShell({ id }: { id: string }) {
 
   // --- voice + summary -------------------------------------------------
   // Six pages per summary chunk — the same windowed cadence as the voice.
-  const { getSummaryText, prefetchFrom, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
+  const { getSummaryText, prefetchFrom, peekSummaryText, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
 
   const voice = useBookVoice({
     pages,
@@ -290,22 +290,40 @@ export default function ReaderShell({ id }: { id: string }) {
   // Also kicks off background generation for the chunks ahead, so the next
   // flips display instantly from cache.
   const lastSummaryChunkRef = useRef(-1);
+  // Guards against out-of-order resolutions when flipping quickly: only the
+  // newest chunk request is allowed to write into summaryState.
+  const summaryReqRef = useRef(0);
+  const currentChunk = Math.floor(page / SUMMARY_CHUNK_PAGES);
   useEffect(() => {
     if (!book) return;
-    const chunkIndex = Math.floor(page / SUMMARY_CHUNK_PAGES);
     // Always extend the prefetch window from the current chunk, even when the
     // displayed chunk has not changed (flips within the same chunk).
-    prefetchFrom(chunkIndex);
-    if (lastSummaryChunkRef.current === chunkIndex) return;
-    lastSummaryChunkRef.current = chunkIndex;
+    prefetchFrom(currentChunk);
+    if (lastSummaryChunkRef.current === currentChunk) return;
+    lastSummaryChunkRef.current = currentChunk;
+    // Already cached (prefetch won the race): nothing to fetch or show — the
+    // derived summaryText below picks it up synchronously from the cache.
+    if (peekSummaryText(currentChunk) !== undefined) return;
+    const reqId = ++summaryReqRef.current;
 
-    setSummaryState({ page, text: '', error: '', busy: true });
-    getSummaryText(chunkIndex)
-      .then((text) => setSummaryState({ page, text, error: '', busy: false }))
-      .catch((err) =>
-        setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false })
-      );
-  }, [page, book, getSummaryText, prefetchFrom]);
+    // Defer the busy flag out of the synchronous effect body (the lint rule
+    // forbids cascading setState-in-effect). The microtask still runs before
+    // the browser paints, so the spinner appears with no perceptible delay.
+    const targetChunk = currentChunk;
+    queueMicrotask(() => {
+      if (summaryReqRef.current !== reqId) return;
+      setSummaryState({ page, text: '', error: '', busy: true });
+    });
+    getSummaryText(targetChunk)
+      .then((text) => {
+        if (summaryReqRef.current !== reqId) return; // superseded by a newer flip
+        setSummaryState({ page, text, error: '', busy: false });
+      })
+      .catch((err) => {
+        if (summaryReqRef.current !== reqId) return;
+        setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false });
+      });
+  }, [page, book, currentChunk, getSummaryText, prefetchFrom, peekSummaryText]);
 
   const summarizeSpread = useCallback(async () => {
     if (!book) return;
@@ -320,13 +338,13 @@ export default function ReaderShell({ id }: { id: string }) {
     }
   }, [book, page, getSummaryText]);
 
-  const summaryText = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === Math.floor(page / SUMMARY_CHUNK_PAGES)
-    ? summaryState.text
-    : '';
-  const summaryError = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === Math.floor(page / SUMMARY_CHUNK_PAGES)
-    ? summaryState.error
-    : '';
-  const summaryBusy = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === Math.floor(page / SUMMARY_CHUNK_PAGES) && summaryState.busy;
+  // Derived display: a prefetched (cached) chunk shows instantly with no busy
+  // flash; otherwise fall back to the async summaryState for this chunk.
+  const cachedNow = peekSummaryText(currentChunk);
+  const chunkMatches = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === currentChunk;
+  const summaryText = cachedNow !== undefined ? cachedNow : chunkMatches ? summaryState.text : '';
+  const summaryError = cachedNow !== undefined ? '' : chunkMatches ? summaryState.error : '';
+  const summaryBusy = cachedNow === undefined && chunkMatches && summaryState.busy;
 
   const chapters = useMemo(
     () =>

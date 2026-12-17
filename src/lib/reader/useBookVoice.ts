@@ -93,6 +93,9 @@ export function useBookVoice({
   const onAdvanceRef = useRef<(page: number) => void>(() => {});
   // Incremented on every play/stop/sync to cancel in-flight async work.
   const epochRef = useRef(0);
+  // Retry bookkeeping for summary chunks that came back empty (still
+  // generating or just failed): position -> attempts so far.
+  const summaryRetriesRef = useRef<Map<number, number>>(new Map());
 
   // Mirrors for callbacks that fire long after render.
   useEffect(() => {
@@ -271,7 +274,23 @@ export function useBookVoice({
       if (programRef.current !== program) return;
       if (statusRef.current !== 'preparing' && statusRef.current !== 'speaking') return;
       if (samples.length === 0) {
-        // Nothing to speak here — skip forward so the voice never stalls.
+        // For the full program an empty page means "skip ahead". For the
+        // summary program an empty result usually means the chunk is still
+        // generating (or just failed): retry a few times with a pause instead
+        // of skipping, so the voice never races ahead of the summarizer.
+        if (program === 'summary' && position < summaryCountRef.current) {
+          const tries = (summaryRetriesRef.current.get(position) ?? 0) + 1;
+          summaryRetriesRef.current.set(position, tries);
+          if (tries <= 3) {
+            await new Promise((r) => setTimeout(r, 1500 * tries));
+            if (!alive.current || epochRef.current !== epoch) return;
+            if (programRef.current !== program) return;
+            if (statusRef.current !== 'preparing' && statusRef.current !== 'speaking') return;
+            return speakPosition(program, position, epoch);
+          }
+          // Genuinely empty/failed after retries: move on.
+          summaryRetriesRef.current.delete(position);
+        }
         const st = program === 'full' ? stepRef.current : 1;
         const next = position + st;
         const limit = program === 'full' ? pagesRef.current.length : summaryCountRef.current;
@@ -288,6 +307,8 @@ export function useBookVoice({
         }
         return speakPosition(program, next, epoch);
       }
+      // A position that finally produced audio: clear any retry bookkeeping.
+      summaryRetriesRef.current.delete(position);
       statusRef.current = 'speaking';
       setStateSafe({ status: 'speaking' });
       await pageAudio.play(samples);

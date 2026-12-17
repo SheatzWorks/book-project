@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BookItem } from '@/types/book';
 import { summarizeChunk } from '@/lib/ai/nimSummary';
 
@@ -26,6 +26,10 @@ export function useSpreadSummaries(pages: { paragraphs: string[] }[], book: Book
   const pagesRef = useRef(pages);
   const bookRef = useRef(book);
   const epochRef = useRef(0);
+  // Bumped whenever a chunk lands in (or leaves) the cache so components
+  // reading via peekSummaryText re-render and pick up prefetched summaries.
+  const [cacheVersion, setCacheVersion] = useState(0);
+  const bumpCache = useCallback(() => setCacheVersion((v) => v + 1), []);
 
   const chunkCount = Math.max(0, Math.ceil(pages.length / SUMMARY_CHUNK_PAGES));
 
@@ -80,15 +84,17 @@ export function useSpreadSummaries(pages: { paragraphs: string[] }[], book: Book
         });
         if (epochRef.current !== epoch) return text; // stale: do not cache
         cacheRef.current.set(chunkIndex, text);
+        bumpCache();
         return text;
       } catch (err) {
         // Let a retry recover: drop this chunk from every cache.
         inFlightRef.current.delete(chunkIndex);
         cacheRef.current.delete(chunkIndex);
+        bumpCache();
         throw err;
       }
     },
-    [chunkText]
+    [chunkText, bumpCache]
   );
 
   /** Resolve a chunk: cached, in-flight (shared), or freshly started. */
@@ -125,5 +131,13 @@ export function useSpreadSummaries(pages: { paragraphs: string[] }[], book: Book
     [chunkCount, getSummaryText]
   );
 
-  return { getSummaryText, prefetchFrom, chunkCount };
+  /** Synchronous cache peek: the summary for a chunk if one is already done. */
+  const peekSummaryText = useCallback((chunkIndex: number): string | undefined => {
+    // Reading cacheVersion keeps this callback re-created when the cache
+    // changes, so consumers that call it during render see fresh values.
+    void cacheVersion;
+    return cacheRef.current.get(chunkIndex);
+  }, [cacheVersion]);
+
+  return { getSummaryText, prefetchFrom, peekSummaryText, chunkCount };
 }
