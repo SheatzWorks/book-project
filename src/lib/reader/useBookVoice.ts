@@ -155,6 +155,7 @@ export function useBookVoice({
   const stopEngine = () => {
     pageAudio.stop();
     pageAudio.setOnEnded(null);
+    epochRef.current++;
   };
 
   /** Play (or resume) the given program from its remembered position. */
@@ -236,6 +237,16 @@ export function useBookVoice({
   const syncTo = (position: number) => {
     const prog = programRef.current;
     if (!prog) return;
+    // While paused, just update the stored position so a later resume
+    // starts from the page the reader is actually looking at.
+    if (statusRef.current === 'paused') {
+      const limit = prog === 'full' ? pagesRef.current.length : summaryCountRef.current;
+      const clamped = Math.min(Math.max(0, Math.floor(position)), limit - 1);
+      positionRef.current = clamped;
+      if (bookIdRef.current) savePosition(bookIdRef.current, prog, clamped);
+      setStateSafe({ position: clamped });
+      return;
+    }
     if (statusRef.current !== 'speaking' && statusRef.current !== 'preparing') return;
     const limit = prog === 'full' ? pagesRef.current.length : summaryCountRef.current;
     const clamped = Math.min(Math.max(0, Math.floor(position)), limit - 1);

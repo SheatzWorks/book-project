@@ -29,6 +29,23 @@ const SYSTEM_PROMPT =
   'of the whole book rather than disconnected fragments.';
 
 let inFlight = false;
+// Queue of waiting requests. When a request arrives while another is in
+// flight, it enqueues a resolver instead of getting a 429. The running
+// request dequeues the next one when it finishes, so requests are serialized
+// (not rejected) — the client just waits longer instead of failing.
+const waitQueue: Array<() => void> = [];
+
+async function waitForTurn(): Promise<void> {
+  if (!inFlight) return;
+  return new Promise<void>((resolve) => {
+    waitQueue.push(resolve);
+  });
+}
+
+function releaseTurn(): void {
+  const next = waitQueue.shift();
+  if (next) next();
+}
 
 export async function POST(req: NextRequest) {
   const apiKey = process.env.NVIDIA_NIM_API_KEY;
@@ -54,12 +71,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'There is nothing to summarize yet.' }, { status: 400 });
   }
 
-  if (inFlight) {
-    return NextResponse.json(
-      { error: 'busy', message: 'A summary chunk is already being written — try again in a moment.' },
-      { status: 429 }
-    );
-  }
+  // Serialize: wait for the current request to finish instead of rejecting.
+  await waitForTurn();
   inFlight = true;
 
   const title = (body.title ?? '').trim();
@@ -134,5 +147,6 @@ export async function POST(req: NextRequest) {
     );
   } finally {
     inFlight = false;
+    releaseTurn();
   }
 }
