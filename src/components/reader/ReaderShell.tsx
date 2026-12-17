@@ -225,7 +225,7 @@ export default function ReaderShell({ id }: { id: string }) {
 
   // --- voice + summary -------------------------------------------------
   // Six pages per summary chunk — the same windowed cadence as the voice.
-  const { getSummaryText, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
+  const { getSummaryText, prefetchFrom, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
 
   const voice = useBookVoice({
     pages,
@@ -287,21 +287,25 @@ export default function ReaderShell({ id }: { id: string }) {
 
   // Auto-summarize the current chunk when the page changes (like the voice does).
   // Only triggers when the chunk index actually changes, not on every page flip.
+  // Also kicks off background generation for the chunks ahead, so the next
+  // flips display instantly from cache.
   const lastSummaryChunkRef = useRef(-1);
   useEffect(() => {
     if (!book) return;
     const chunkIndex = Math.floor(page / SUMMARY_CHUNK_PAGES);
-    // Skip if we're still in the same chunk (the summary is already shown).
+    // Always extend the prefetch window from the current chunk, even when the
+    // displayed chunk has not changed (flips within the same chunk).
+    prefetchFrom(chunkIndex);
     if (lastSummaryChunkRef.current === chunkIndex) return;
     lastSummaryChunkRef.current = chunkIndex;
-    
+
     setSummaryState({ page, text: '', error: '', busy: true });
     getSummaryText(chunkIndex)
       .then((text) => setSummaryState({ page, text, error: '', busy: false }))
       .catch((err) =>
         setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false })
       );
-  }, [page, book, getSummaryText]);
+  }, [page, book, getSummaryText, prefetchFrom]);
 
   const summarizeSpread = useCallback(async () => {
     if (!book) return;

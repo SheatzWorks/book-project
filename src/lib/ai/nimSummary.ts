@@ -25,8 +25,19 @@ export interface SummarizeChunkArgs {
 
 export class SummaryApiError extends Error {}
 
+// Client-side ceiling: the server enforces its own 60s upstream timeout, so
+// 75s here only fires when the proxy itself is unreachable or wedged. Without
+// it a hung request would leave buttons in the busy state forever.
+const CLIENT_TIMEOUT_MS = 75_000;
+
 /** One chunk through the server proxy. Throws SummaryApiError with a friendly message. */
 export async function summarizeChunk(args: SummarizeChunkArgs): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CLIENT_TIMEOUT_MS);
+  // Caller's signal (if any) also cancels ours.
+  const onExternalAbort = () => controller.abort();
+  args.signal?.addEventListener('abort', onExternalAbort);
+
   let res: Response;
   try {
     res = await fetch('/api/summary', {
@@ -38,11 +49,16 @@ export async function summarizeChunk(args: SummarizeChunkArgs): Promise<string> 
         chunk: args.chunk,
         continuation: args.continuation,
       }),
-      signal: args.signal,
+      signal: controller.signal,
     });
   } catch (err) {
-    if ((err as Error)?.name === 'AbortError') throw err;
+    if ((err as Error)?.name === 'AbortError') {
+      throw new SummaryApiError('The summarizer took too long. Check the network and try again.');
+    }
     throw new SummaryApiError('Could not reach the summarizer service. Check the network and try again.');
+  } finally {
+    clearTimeout(timer);
+    args.signal?.removeEventListener('abort', onExternalAbort);
   }
 
   const data = (await res.json().catch(() => null)) as { text?: string; error?: string; message?: string } | null;

@@ -1,40 +1,69 @@
 'use client';
 
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { BookItem } from '@/types/book';
 import { summarizeChunk } from '@/lib/ai/nimSummary';
 
 /** Pages bundled into one summary chunk — the same window the voice uses. */
 export const SUMMARY_CHUNK_PAGES = 6;
 
+/** How many chunks ahead of the current one to generate in the background. */
+const PREFETCH_AHEAD = 2;
+
 /**
- * Six-page summary chunks through the NIM proxy, cached per chunk with a
- * running continuation note so later chunks stay consistent with earlier
- * ones. Shared by the full reader and the PDF reader so both audio programs
- * summarize the book the same way.
+ * Windowed, deduplicated summary generation through the NIM proxy.
+ *
+ * Behaves like the TTS lookahead window: the chunk being read is generated
+ * first, and the next few chunks are generated in the background so flipping
+ * to them displays instantly. Duplicate requests for the same chunk (voice
+ * + panel firing together) share one in-flight promise instead of hitting
+ * the server twice. Failed chunks are dropped from the caches so a retry can
+ * recover.
  */
 export function useSpreadSummaries(pages: { paragraphs: string[] }[], book: BookItem | null) {
   const cacheRef = useRef<Map<number, string>>(new Map());
+  const inFlightRef = useRef<Map<number, Promise<string>>>(new Map());
+  const pagesRef = useRef(pages);
+  const bookRef = useRef(book);
+  const epochRef = useRef(0);
 
   const chunkCount = Math.max(0, Math.ceil(pages.length / SUMMARY_CHUNK_PAGES));
 
-  const getSummaryText = useCallback(
-    async (chunkIndex: number): Promise<string> => {
-      const cached = cacheRef.current.get(chunkIndex);
-      if (cached) return cached;
-      if (!book) return '';
+  // Keep refs fresh without re-creating getSummaryText (identity stability
+  // matters — it is a dependency of effects and the voice hook).
+  useEffect(() => {
+    pagesRef.current = pages;
+    bookRef.current = book;
+  });
 
-      const start = chunkIndex * SUMMARY_CHUNK_PAGES;
-      const end = Math.min(start + SUMMARY_CHUNK_PAGES, pages.length);
-      const parts: string[] = [];
-      for (let i = start; i < end; i++) {
-        const text = (pages[i]?.paragraphs ?? []).join(' ').trim();
-        if (text) parts.push(text);
-      }
-      const chunk = parts.join(' ').replace(/\s+/g, ' ').trim();
-      if (!chunk) return '';
+  // A new book (or reloaded pages) invalidates every cache and in-flight map.
+  useEffect(() => {
+    epochRef.current++;
+    cacheRef.current.clear();
+    inFlightRef.current.clear();
+  }, [book?.id]);
 
-  // Running continuation note from earlier chunks for coherence.
+  /** Build the raw passage text for a chunk (empty when the chunk has none). */
+  const chunkText = useCallback((chunkIndex: number): string => {
+    const list = pagesRef.current;
+    const start = chunkIndex * SUMMARY_CHUNK_PAGES;
+    const end = Math.min(start + SUMMARY_CHUNK_PAGES, list.length);
+    const parts: string[] = [];
+    for (let i = start; i < end; i++) {
+      const text = (list[i]?.paragraphs ?? []).join(' ').trim();
+      if (text) parts.push(text);
+    }
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }, []);
+
+  /** Run one chunk through the API and record it in the cache. */
+  const runChunk = useCallback(
+    async (chunkIndex: number, epoch: number): Promise<string> => {
+      const b = bookRef.current;
+      const chunk = chunkText(chunkIndex);
+      if (!b || !chunk) return '';
+
+      // Running continuation note from earlier chunks for coherence.
       let continuation = '';
       for (let i = 0; i < chunkIndex; i++) {
         const prev = cacheRef.current.get(i);
@@ -44,31 +73,57 @@ export function useSpreadSummaries(pages: { paragraphs: string[] }[], book: Book
 
       try {
         const text = await summarizeChunk({
-          title: book.title ?? '',
-          author: book.author,
+          title: b.title ?? '',
+          author: b.author,
           chunk: chunk.slice(0, 9000),
           continuation,
         });
+        if (epochRef.current !== epoch) return text; // stale: do not cache
         cacheRef.current.set(chunkIndex, text);
         return text;
       } catch (err) {
-        // On 429 (busy), wait and retry once; otherwise propagate the error.
-        if (err instanceof Error && err.message?.includes('already being written')) {
-          await new Promise((r) => setTimeout(r, 2000));
-          const retry = await summarizeChunk({
-            title: book.title ?? '',
-            author: book.author,
-            chunk: chunk.slice(0, 9000),
-            continuation,
-          });
-          cacheRef.current.set(chunkIndex, retry);
-          return retry;
-        }
+        // Let a retry recover: drop this chunk from every cache.
+        inFlightRef.current.delete(chunkIndex);
+        cacheRef.current.delete(chunkIndex);
         throw err;
       }
     },
-    [pages, book]
+    [chunkText]
   );
 
-  return { getSummaryText, chunkCount };
+  /** Resolve a chunk: cached, in-flight (shared), or freshly started. */
+  const getSummaryText = useCallback(
+    async (chunkIndex: number): Promise<string> => {
+      const cached = cacheRef.current.get(chunkIndex);
+      if (cached) return cached;
+      if (!bookRef.current) return '';
+
+      const existing = inFlightRef.current.get(chunkIndex);
+      if (existing) return existing;
+
+      const epoch = epochRef.current;
+      const promise = runChunk(chunkIndex, epoch).finally(() => {
+        if (inFlightRef.current.get(chunkIndex) === promise) {
+          inFlightRef.current.delete(chunkIndex);
+        }
+      });
+      inFlightRef.current.set(chunkIndex, promise);
+      return promise;
+    },
+    [runChunk]
+  );
+
+  /** Kick off background generation for the chunks ahead of `fromChunk`. */
+  const prefetchFrom = useCallback(
+    (fromChunk: number) => {
+      for (let i = fromChunk; i < fromChunk + PREFETCH_AHEAD; i++) {
+        if (i >= chunkCount) return;
+        if (cacheRef.current.has(i) || inFlightRef.current.has(i)) continue;
+        void getSummaryText(i).catch(() => undefined);
+      }
+    },
+    [chunkCount, getSummaryText]
+  );
+
+  return { getSummaryText, prefetchFrom, chunkCount };
 }

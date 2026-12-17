@@ -14,6 +14,12 @@ export const runtime = 'nodejs';
 const NIM_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const NIM_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
 const MAX_CHUNK_CHARS = 9000;
+// Nemotron can take 10-20s per chunk with its reasoning budget; 60s is a
+// hard ceiling so a hung upstream call can never wedge the queue forever.
+const UPSTREAM_TIMEOUT_MS = 60_000;
+// Two chunks in flight at once: the prefetch window fills faster while the
+// NIM key's free tier comfortably handles the modest parallelism.
+const MAX_CONCURRENT = 2;
 
 // Nemotron is a reasoning model: it spends a large hidden budget on
 // reasoning_content before writing the answer. A small max_tokens leaves
@@ -28,21 +34,27 @@ const SYSTEM_PROMPT =
   'passages are provided, weave them in so the summaries read as one coherent account ' +
   'of the whole book rather than disconnected fragments.';
 
-let inFlight = false;
-// Queue of waiting requests. When a request arrives while another is in
-// flight, it enqueues a resolver instead of getting a 429. The running
-// request dequeues the next one when it finishes, so requests are serialized
-// (not rejected) — the client just waits longer instead of failing.
+// Semaphore: at most MAX_CONCURRENT upstream calls run at once. Extra
+// requests wait in a FIFO queue instead of being rejected, so the client's
+// prefetch window and on-demand requests all eventually complete.
+let active = 0;
 const waitQueue: Array<() => void> = [];
 
-async function waitForTurn(): Promise<void> {
-  if (!inFlight) return;
+async function acquireTurn(): Promise<void> {
+  if (active < MAX_CONCURRENT) {
+    active++;
+    return;
+  }
   return new Promise<void>((resolve) => {
-    waitQueue.push(resolve);
+    waitQueue.push(() => {
+      active++;
+      resolve();
+    });
   });
 }
 
 function releaseTurn(): void {
+  active--;
   const next = waitQueue.shift();
   if (next) next();
 }
@@ -71,9 +83,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'There is nothing to summarize yet.' }, { status: 400 });
   }
 
-  // Serialize: wait for the current request to finish instead of rejecting.
-  await waitForTurn();
-  inFlight = true;
+  // Serialize: wait for a free upstream slot instead of rejecting.
+  await acquireTurn();
 
   const title = (body.title ?? '').trim();
   const author = (body.author ?? '').trim();
@@ -89,6 +100,8 @@ export async function POST(req: NextRequest) {
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     req.signal.addEventListener('abort', onAbort);
+    // Hard ceiling: a hung upstream call releases the slot after 60s.
+    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
 
     const upstream = await fetch(NIM_URL, {
       method: 'POST',
@@ -112,6 +125,7 @@ export async function POST(req: NextRequest) {
     });
 
     req.signal.removeEventListener('abort', onAbort);
+    clearTimeout(timeout);
 
     if (!upstream.ok) {
       const detail = await upstream.text().catch(() => '');
@@ -146,7 +160,6 @@ export async function POST(req: NextRequest) {
       { status: 502 }
     );
   } finally {
-    inFlight = false;
     releaseTurn();
   }
 }
