@@ -34,7 +34,7 @@ export function useSpreadSummaries(pages: { paragraphs: string[] }[], book: Book
       const chunk = parts.join(' ').replace(/\s+/g, ' ').trim();
       if (!chunk) return '';
 
-      // Running continuation note from earlier chunks for coherence.
+  // Running continuation note from earlier chunks for coherence.
       let continuation = '';
       for (let i = 0; i < chunkIndex; i++) {
         const prev = cacheRef.current.get(i);
@@ -42,14 +42,30 @@ export function useSpreadSummaries(pages: { paragraphs: string[] }[], book: Book
       }
       if (continuation.length > 3000) continuation = continuation.slice(-3000);
 
-      const text = await summarizeChunk({
-        title: book.title ?? '',
-        author: book.author,
-        chunk: chunk.slice(0, 9000),
-        continuation,
-      });
-      cacheRef.current.set(chunkIndex, text);
-      return text;
+      try {
+        const text = await summarizeChunk({
+          title: book.title ?? '',
+          author: book.author,
+          chunk: chunk.slice(0, 9000),
+          continuation,
+        });
+        cacheRef.current.set(chunkIndex, text);
+        return text;
+      } catch (err) {
+        // On 429 (busy), wait and retry once; otherwise propagate the error.
+        if (err instanceof Error && err.message?.includes('already being written')) {
+          await new Promise((r) => setTimeout(r, 2000));
+          const retry = await summarizeChunk({
+            title: book.title ?? '',
+            author: book.author,
+            chunk: chunk.slice(0, 9000),
+            continuation,
+          });
+          cacheRef.current.set(chunkIndex, retry);
+          return retry;
+        }
+        throw err;
+      }
     },
     [pages, book]
   );

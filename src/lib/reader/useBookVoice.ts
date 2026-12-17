@@ -91,6 +91,8 @@ export function useBookVoice({
   const summaryCountRef = useRef(summaryChunkCount);
   const bookIdRef = useRef('');
   const onAdvanceRef = useRef<(page: number) => void>(() => {});
+  // Incremented on every play/stop/sync to cancel in-flight async work.
+  const epochRef = useRef(0);
 
   // Mirrors for callbacks that fire long after render.
   useEffect(() => {
@@ -159,6 +161,8 @@ export function useBookVoice({
   const play = (program: VoiceProgram) => {
     if (programRef.current === program && statusRef.current !== 'idle') return;
     stopEngine();
+    epochRef.current++;
+    const epoch = epochRef.current;
     programRef.current = program;
     const total = program === 'full' ? pagesRef.current.length : summaryCountRef.current;
     if (total === 0) {
@@ -167,12 +171,14 @@ export function useBookVoice({
     }
     // Resume from the saved position, clamped to what exists now.
     const saved = Math.min(loadPosition(bookIdRef.current, program), total - 1);
-    startProgram(program, saved, total);
+    startProgram(program, saved, total, epoch);
   };
 
   /** Play the summary program starting at a specific chunk (generate then read). */
   const playSummaryAt = (chunkIndex: number) => {
     stopEngine();
+    epochRef.current++;
+    const epoch = epochRef.current;
     programRef.current = 'summary';
     const total = summaryCountRef.current;
     if (total === 0) {
@@ -180,10 +186,10 @@ export function useBookVoice({
       return;
     }
     const clamped = Math.min(Math.max(0, chunkIndex), total - 1);
-    startProgram('summary', clamped, total);
+    startProgram('summary', clamped, total, epoch);
   };
 
-  const startProgram = (program: VoiceProgram, startAt: number, total: number) => {
+  const startProgram = (program: VoiceProgram, startAt: number, total: number, epoch: number) => {
     positionRef.current = startAt;
     statusRef.current = 'preparing';
     setStateSafe({ program, status: 'preparing', position: startAt, total });
@@ -212,11 +218,13 @@ export function useBookVoice({
       }
       // Keep the lookahead window rolling while this page plays.
       warmWindow(prog, next + st);
-      void speakPosition(prog, next);
+      epochRef.current++;
+      const nextEpoch = epochRef.current;
+      void speakPosition(prog, next, nextEpoch);
     });
 
     warmWindow(program, startAt);
-    void speakPosition(program, startAt);
+    void speakPosition(program, startAt, epoch);
   };
 
   /**
@@ -235,18 +243,21 @@ export function useBookVoice({
     // A manual turn while this program plays: jump to the new page.
     pageAudio.stop();
     pageAudio.setOnEnded(null);
+    epochRef.current++;
+    const epoch = epochRef.current;
     positionRef.current = clamped;
     if (bookIdRef.current) savePosition(bookIdRef.current, prog, clamped);
     statusRef.current = 'preparing';
     setStateSafe({ position: clamped, status: 'preparing' });
     warmWindow(prog, clamped);
-    void speakPosition(prog, clamped);
+    void speakPosition(prog, clamped, epoch);
   };
 
-  const speakPosition = async (program: VoiceProgram, position: number) => {
+  const speakPosition = async (program: VoiceProgram, position: number, epoch: number) => {
     try {
       const samples = await preparePosition(program, position);
-      if (!alive.current || programRef.current !== program) return;
+      if (!alive.current || epochRef.current !== epoch) return;
+      if (programRef.current !== program) return;
       if (statusRef.current !== 'preparing' && statusRef.current !== 'speaking') return;
       if (samples.length === 0) {
         // Nothing to speak here — skip forward so the voice never stalls.
@@ -264,7 +275,7 @@ export function useBookVoice({
           selfAdvancingRef.current = true;
           onAdvanceRef.current(next);
         }
-        return speakPosition(program, next);
+        return speakPosition(program, next, epoch);
       }
       statusRef.current = 'speaking';
       setStateSafe({ status: 'speaking' });
@@ -286,21 +297,25 @@ export function useBookVoice({
     }
     if (statusRef.current === 'speaking' || statusRef.current === 'preparing') {
       stopEngine();
+      epochRef.current++;
       statusRef.current = 'paused';
       if (bookIdRef.current) savePosition(bookIdRef.current, program, positionRef.current);
       setStateSafe({ status: 'paused' });
       return;
     }
     if (statusRef.current === 'paused') {
+      epochRef.current++;
+      const epoch = epochRef.current;
       statusRef.current = 'preparing';
       setStateSafe({ status: 'preparing' });
       warmWindow(program, positionRef.current);
-      void speakPosition(program, positionRef.current);
+      void speakPosition(program, positionRef.current, epoch);
     }
   };
 
   const stop = () => {
     stopEngine();
+    epochRef.current++;
     if (bookIdRef.current && programRef.current) {
       savePosition(bookIdRef.current, programRef.current, positionRef.current);
     }
