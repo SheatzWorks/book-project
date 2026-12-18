@@ -138,7 +138,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 mb-2">
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25 font-mono">
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-800 border border-amber-500/25 font-mono">
                 Staff Selections
               </span>
               <span className="text-xs text-neutral-500">•</span>
@@ -193,7 +193,7 @@ export function GSAPReadingExperience({ books, onOpenSample }: GSAPReadingExperi
                   </div>
 
                   {/* Title & Author */}
-                  <h4 className="text-xl font-serif font-normal text-[#2e261a] tracking-tight group-hover:text-amber-200 transition-colors line-clamp-1">
+                  <h4 className="text-xl font-serif font-normal text-[#2e261a] tracking-tight group-hover:text-amber-800 transition-colors line-clamp-1">
                     {book.title}
                   </h4>
                   <p className="text-xs text-neutral-400 mt-0.5 font-normal">

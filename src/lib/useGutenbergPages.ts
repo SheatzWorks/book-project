@@ -11,6 +11,7 @@ import { fetchGutenbergText, paginateBookText } from '@/lib/gutenberg';
  * simultaneous readers reuse one request.
  */
 const pageCache = new Map<string, PageContent[]>();
+const fullTotals = new Map<string, number>();
 const failedIds = new Set<string>();
 const inflight = new Map<string, Promise<void>>();
 
@@ -89,8 +90,9 @@ function loadBookText(book: BookItem): Promise<void> | null {
       return;
     }
 
-    // Paginate in idle chunks so the reader is usable immediately and the
-    // main thread never blocks on a 7,000-page volume.
+    // Compute pages once, then publish them in idle batches so the reader
+    // opens immediately with the first spreads instead of committing all pages
+    // into React state at once.
     const all = paginateBookText(text);
     if (all.length === 0) {
       failedIds.add(bid);
@@ -99,6 +101,7 @@ function loadBookText(book: BookItem): Promise<void> | null {
     }
 
     const FIRST = 24;
+    fullTotals.set(bid, all.length);
     pageCache.set(bid, all.slice(0, FIRST));
     announce(true); // reader opens now with the first spreads
 
@@ -133,6 +136,7 @@ export function prefetchBookPages(book: BookItem | null | undefined): void {
 export function useGutenbergPages(book: BookItem | null): {
   pages: PageContent[];
   realPending: boolean;
+  isPaginating: boolean;
 } {
   const [realPages, setRealPages] = useState<Record<string, PageContent[]>>({});
   const [failed, setFailed] = useState<Record<string, boolean>>({});
@@ -169,7 +173,10 @@ export function useGutenbergPages(book: BookItem | null): {
     return loadingPages();
   }, [book, realPages, failed]);
 
-  const realPending = Boolean(book && book.gutenbergId && !pageCache.has(book.id) && !failed[book.id] && !failedIds.has(book.id));
+  const cached = book ? pageCache.get(book.id) : undefined;
+  const fullTotal = book ? (fullTotals.get(book.id) ?? 0) : 0;
+  const realPending = Boolean(book && book.gutenbergId && !cached && !failed[book.id] && !failedIds.has(book.id));
+  const isPaginating = Boolean(book && book.gutenbergId && cached && fullTotal > cached.length && !failed[book.id] && !failedIds.has(book.id));
 
-  return { pages, realPending };
+  return { pages, realPending, isPaginating };
 }

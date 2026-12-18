@@ -1,12 +1,6 @@
 import { BookItem } from '@/types/book';
 import { PageContent } from '@/components/books/textures';
 
-export interface FormattedBookChapter {
-  id: string;
-  title: string;
-  startPage: number;
-}
-
 /** Legitimate reading destination. Never links to unauthorized scans. */
 export function getBookPdfUrl(book: BookItem): string {
   if (book.gutenbergId) return `https://www.gutenberg.org/ebooks/${book.gutenbergId}`;

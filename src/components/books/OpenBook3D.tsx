@@ -126,7 +126,7 @@ export function OpenBook3D({
 
   // Real full text for Project Gutenberg volumes; generated archival
   // pages otherwise (or while the full text is still loading).
-  const { pages: bookPages } = useGutenbergPages(book);
+  const { pages: bookPages, isPaginating } = useGutenbergPages(book);
 
   // Current page spread (0 = pages 1 & 2, 2 = pages 3 & 4, etc.). Initialised
   // from the saved bookmark so reopening a volume resumes where it was left —
@@ -140,6 +140,8 @@ export function OpenBook3D({
   const [isFlipping, setIsFlipping] = useState(false);
   const [flipDirection, setFlipDirection] = useState<'forward' | 'backward'>('forward');
   const flipProgressRef = useRef(0);
+  const lastGotoNonceRef = useRef<number | null>(null);
+  const pendingGotoRef = useRef<number | null>(null);
 
   // Reading cursor: each spread advances two pages. The cursor is clamped at
   // render time (never in an effect) so a shrinking text can't leave it
@@ -159,10 +161,10 @@ export function OpenBook3D({
   // the saved bookmark before the real pages arrive.
   const persistedCursorRef = useRef(currentSpreadIndex);
   useEffect(() => {
-    if (cursor === persistedCursorRef.current || bookPages.length < 2) return;
+    if (cursor === persistedCursorRef.current || bookPages.length < 2 || isPaginating) return;
     persistedCursorRef.current = cursor;
     saveReadingPosition(book.id, cursor);
-  }, [book.id, cursor, bookPages.length]);
+  }, [book.id, cursor, bookPages.length, isPaginating]);
 
   // Start opening animation once on mount — toggling the sound must not
   // replay the cover opening (it used to depend on `soundEnabled`).
@@ -299,6 +301,7 @@ export function OpenBook3D({
   // Turn page actions
   const handleNextPage = () => {
     if (isFlipping || cursor >= lastCursor) return;
+    pendingGotoRef.current = null;
     setCurrentSpreadIndex(cursor);
     setFlipDirection('forward');
     setIsFlipping(true);
@@ -308,6 +311,7 @@ export function OpenBook3D({
 
   const handlePrevPage = () => {
     if (isFlipping || cursor <= 0) return;
+    pendingGotoRef.current = null;
     setCurrentSpreadIndex(cursor);
     setFlipDirection('backward');
     setIsFlipping(true);
@@ -338,8 +342,6 @@ export function OpenBook3D({
   // step. A page from a link often arrives while the text is still downloading
   // (one placeholder page — every jump would clamp to page 1), so it is kept
   // pending and applied the moment the real pages exist.
-  const lastGotoNonceRef = useRef<number | null>(null);
-  const pendingGotoRef = useRef<number | null>(null);
   useEffect(() => {
     if (gotoPage && lastGotoNonceRef.current !== gotoPage.nonce) {
       lastGotoNonceRef.current = gotoPage.nonce;
@@ -347,10 +349,13 @@ export function OpenBook3D({
     }
     const target = pendingGotoRef.current;
     if (target === null || bookPages.length < 2) return;
-    pendingGotoRef.current = null;
     const aligned = pageStep === 1 ? target : Math.floor(target / 2) * 2;
+    // Wait for incremental Gutenberg pagination batches to reach the target
+    // instead of clamping early (e.g. ?page=51 while only 24 pages exist).
+    if (aligned > lastCursor && isPaginating) return;
+    pendingGotoRef.current = null;
     setCurrentSpreadIndex(Math.min(lastCursor, Math.max(0, aligned)));
-  }, [gotoPage, bookPages.length, lastCursor, pageStep]);
+  }, [gotoPage, bookPages.length, lastCursor, pageStep, isPaginating]);
 
   // Chapter starts for the HUD contents list (consecutive duplicates dropped).
   useEffect(() => {

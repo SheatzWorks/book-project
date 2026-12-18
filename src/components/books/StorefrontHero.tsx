@@ -4,36 +4,25 @@ import React, { useState, useEffect } from 'react';
 import { BookShowcaseCarousel } from '@/components/books/BookShowcaseCarousel';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
 import { BookItem, CarouselVariant } from '@/types/book';
-import { fetchBooksBySubject } from '@/lib/openLibrary';
-import { fetchCanonBooks } from '@/lib/gutenberg';
-import { subjectFor } from '@/lib/categories';
 import { Play, Pause, Search } from 'lucide-react';
 import { useReducedMotion } from '@/lib/ui-hooks';
 
 interface StorefrontHeroProps {
   initialVariant?: CarouselVariant;
-  selectedCategory?: string;
   books?: BookItem[];
   /** Mobile-only search field wired to the page-level search state. */
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
-  /** "Read 3D" request: surface + select this book in the stage carousel. */
-  openBookRequest?: { book: BookItem; nonce: number } | null;
 }
 
 export function StorefrontHero({
   initialVariant = 'perspective-flow',
-  selectedCategory = 'All',
   books: externalBooks,
   searchQuery,
   onSearchChange,
-  openBookRequest,
 }: StorefrontHeroProps) {
   const [variant, setVariant] = useState<CarouselVariant>(initialVariant);
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
-  const [fetchedBooks, setFetchedBooks] = useState<BookItem[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-
   const reducedMotion = useReducedMotion();
 
   // Disable auto-rotate when user prefers reduced motion
@@ -44,87 +33,12 @@ export function StorefrontHero({
     }
   }, [reducedMotion]);
 
-  // When category changes and externalBooks is not provided, fetch or filter real books
-  useEffect(() => {
-    if (externalBooks && externalBooks.length > 0) return;
-
-    let isCancelled = false;
-    // Run one tick later so the effect body never sets state synchronously.
-    const timer = setTimeout(() => {
-      if (isCancelled) return;
-      if (selectedCategory === 'All') {
-        setFetchedBooks([]);
-        return;
-      }
-      if (selectedCategory === 'Public Domain') {
-        setIsLoading(true);
-        fetchCanonBooks({ page: 1, limit: 18 })
-          .then((res) => {
-            if (!isCancelled && res.books.length > 0) setFetchedBooks(res.books);
-          })
-          .catch(() => {
-            if (!isCancelled) setFetchedBooks(REAL_CURATED_BOOKS);
-          })
-          .finally(() => {
-            if (!isCancelled) setIsLoading(false);
-          });
-        return;
-      }
-
-      const subject = subjectFor(selectedCategory);
-      if (subject) {
-        setIsLoading(true);
-        fetchBooksBySubject(subject, 18)
-          .then((fetched) => {
-            if (!isCancelled && fetched && fetched.length > 0) {
-              setFetchedBooks(fetched);
-            }
-          })
-          .catch(() => {
-            if (!isCancelled) {
-              const filtered = REAL_CURATED_BOOKS.filter(
-                (b) => b.genre.toLowerCase() === selectedCategory.toLowerCase()
-              );
-              setFetchedBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
-            }
-          })
-          .finally(() => {
-            if (!isCancelled) setIsLoading(false);
-          });
-      } else {
-        const filtered = REAL_CURATED_BOOKS.filter(
-          (b) => b.genre.toLowerCase() === selectedCategory.toLowerCase()
-        );
-        setFetchedBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
-      }
-    }, 0);
-
-    return () => {
-      isCancelled = true;
-      clearTimeout(timer);
-    };
-  }, [selectedCategory, externalBooks]);
-
   const booksToDisplay =
-    externalBooks && externalBooks.length > 0
-      ? externalBooks
-      : fetchedBooks.length > 0
-      ? fetchedBooks
-      : REAL_CURATED_BOOKS;
+    externalBooks && externalBooks.length > 0 ? externalBooks : REAL_CURATED_BOOKS;
 
-  // The 3D stage mounts full mesh groups per book; the catalog below renders
-  // the rest as light DOM cards. Bounding the stage keeps frame times flat
-  // even after several "Load More" pages. A "Read 3D" request for a book
-  // outside the window pins it to the front so it can be selected.
-  const stageBooks = (() => {
-    const base = booksToDisplay.slice(0, 32);
-    const requested = openBookRequest?.book;
-    if (requested && !base.some((b) => b.id === requested.id)) {
-      return [requested, ...base.slice(0, 31)];
-    }
-    return base;
-  })();
-
+  // Bound the 3D stage to 32 mounted mesh groups so frame times stay flat as
+  // the catalog grows via infinite scroll.
+  const stageBooks = booksToDisplay.slice(0, 32);
 
   return (
     <section
@@ -220,25 +134,16 @@ export function StorefrontHero({
           </div>
         )}
 
-        {/* 3D Book Showcase Carousel (Totally Unobstructed) */}
+        {/* 3D Book Showcase Carousel */}
         <div className="relative">
-          {isLoading && (
-            <div className="absolute top-4 right-4 z-30 px-3 py-1 rounded-full bg-neutral-900/90 text-amber-700 text-xs border border-neutral-800 flex items-center gap-2 font-mono shadow-xl animate-pulse">
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-              <span>Fetching Open Library...</span>
-            </div>
-          )}
-
           <BookShowcaseCarousel
             books={stageBooks}
-            openBookRequest={openBookRequest}
             variant={variant}
             depthPerspective={1.2}
             tiltSensitivity={0.4}
             autoRotate={autoRotate}
             cameraFov={44}
             enableKeyboardNav={true}
-            onBookSelect={undefined}
           />
         </div>
 
@@ -254,4 +159,3 @@ export function StorefrontHero({
 }
 
 export default StorefrontHero;
-

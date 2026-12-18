@@ -113,7 +113,7 @@ export function enrich(doc: OpenLibraryMappedDoc): BookItem {
     isKindleUnlimited: false,
     spineWidth: pages ? Math.max(0.14, Math.min(0.32, pages / 4000)) : 0.18,
     genre,
-    description: doc.first_sentence?.[0] || `A work by ${author}${year ? ` published in ${year}` : ''}.`,
+    description: firstSentence || `A work by ${author}${year ? ` published in ${year}` : ''}.`,
     pages: pages ?? undefined,
     pagesCount: pages ?? undefined,
     publishedYear: year,
@@ -209,44 +209,6 @@ export async function searchOpenLibraryDirect(
     if (mapped.length > 0) return mapped;
   } catch (err) {
     console.warn('Open Library search failed:', err);
-  }
-
-  // No Open Library data available; return empty array
-  return [];
-}
-
-/**
- * CLIENT subject fetch. Goes through our own /api/books route so the server
- * can enrich results with full public-domain Gutenberg texts and apply its
- * timeouts + curated fallbacks. (A relative URL is invalid on the server,
- * which is why the route uses the *Direct variants above instead.)
- */
-export async function fetchBooksBySubject(
-  subject: string = 'science_fiction',
-  limit: number = 24,
-  offset: number = 0
-): Promise<BookItem[]> {
-  try {
-    const params = new URLSearchParams({
-      subject: subject.toLowerCase().replace(/\s+/g, '_'),
-      limit: String(limit),
-      offset: String(offset),
-    });
-    const res = await fetch(`/api/books?${params.toString()}`, {
-      signal: AbortSignal.timeout(15000),
-      headers: { Accept: 'application/json' },
-    });
-
-    if (!res.ok) {
-      throw new Error(`Catalog API responded with status ${res.status}`);
-    }
-
-    const data: { books?: BookItem[] } = await res.json();
-    if (Array.isArray(data.books) && data.books.length > 0) {
-      return data.books;
-    }
-  } catch (err) {
-    console.warn('Catalog subject fetch failed or timed out, using curated archive:', err);
   }
 
   // No Open Library data available; return empty array

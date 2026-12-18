@@ -27,7 +27,7 @@ export function ArchivalFlourish({ className = '', label = 'ARCHIVAL FIRST EDITI
         />
       </svg>
 
-      <span className="text-[10px] font-mono tracking-[0.25em] uppercase text-amber-300/90 font-medium">
+      <span className="text-[10px] font-mono tracking-[0.25em] uppercase text-amber-700/90 font-medium">
         {label}
       </span>
 

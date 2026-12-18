@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StorefrontHero } from '@/components/books/StorefrontHero';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
 import { BookItem } from '@/types/book';
-import { searchOpenLibrary, fetchBooksBySubject } from '@/lib/openLibrary';
+import { searchOpenLibrary } from '@/lib/openLibrary';
 import { fetchCanonBooks } from '@/lib/gutenberg';
 import { prefetchBookPages } from '@/lib/useGutenbergPages';
 import { proceduralCover } from '@/lib/uniqueCover';
@@ -15,7 +15,6 @@ import { PersonalBookshelfDrawer } from '@/components/books/PersonalBookshelfDra
 import { useRouter } from 'next/navigation';
 import { stageReaderHandoff, readerIdFor } from '@/lib/readerHandoff';
 import dynamic from 'next/dynamic';
-import { subjectFor } from '@/lib/categories';
 import {
   BookOpen,
   Search,
@@ -91,7 +90,6 @@ function BookCardSkeleton() {
 
 export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
   const [sampleBook, setSampleBook] = useState<BookItem | null>(null);
   const [isSampleOpen, setIsSampleOpen] = useState(false);
   const [pdfBook, setPdfBook] = useState<BookItem | null>(null);
@@ -166,7 +164,7 @@ export default function HomePage() {
     };
   }, []);
 
-  // Live Open Library search and category updates.
+  // Live search updates (Open Library with Gutenberg canon fallback).
   // The body runs one tick later so the effect never sets state
   // synchronously; cleanup cancels both the deferred run and any debounce.
   useEffect(() => {
@@ -196,7 +194,7 @@ export default function HomePage() {
             if (!isCancelled) setIsSearching(false);
           }
         }, 350);
-      } else if (selectedCategory === 'All') {
+      } else {
         // Curated highlights render instantly, then the home screen fills
         // straight from the 1,600+ volume open library — every one of those
         // is fully readable.
@@ -209,39 +207,6 @@ export default function HomePage() {
             setBooks((prev) => mergeUnique(prev, res.books));
           })
           .catch(() => undefined);
-      } else if (selectedCategory === 'Public Domain') {
-        setIsSearching(true);
-        fetchCanonBooks({ page: 1, limit: 24 })
-          .then((res) => {
-            if (isCancelled) return;
-            setCanonTotal(res.total);
-            setBooks(res.books.length > 0 ? res.books : REAL_CURATED_BOOKS);
-          })
-          .catch(() => {
-            if (isCancelled) return;
-            setBooks(REAL_CURATED_BOOKS);
-          })
-          .finally(() => {
-            if (!isCancelled) setIsSearching(false);
-          });
-      } else {
-        setIsSearching(true);
-        const subject = subjectFor(selectedCategory);
-        fetchBooksBySubject(subject, 24, 0)
-          .then((fetched) => {
-            if (isCancelled) return;
-            if (fetched && fetched.length > 0) {
-              setBooks(fetched);
-            } else {
-              const filtered = REAL_CURATED_BOOKS.filter(
-                (b) => b.genre.toLowerCase() === selectedCategory.toLowerCase()
-              );
-              setBooks(filtered.length > 0 ? filtered : REAL_CURATED_BOOKS);
-            }
-          })
-          .finally(() => {
-            if (!isCancelled) setIsSearching(false);
-          });
       }
     };
 
@@ -251,7 +216,7 @@ export default function HomePage() {
       clearTimeout(timer);
       if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
     };
-  }, [searchQuery, selectedCategory]);
+  }, [searchQuery]);
 
   // Infinite pagination: pulls the next page of the active catalog. Called by
   // the scroll sentinel below the grid — there is no "load more" button, the
@@ -270,7 +235,7 @@ export default function HomePage() {
         } else {
           setHasMore(false);
         }
-      } else if (selectedCategory === 'All' || selectedCategory === 'Public Domain') {
+      } else {
         // Page deeper into the open-source Project Gutenberg library —
         // every volume here is full-text readable.
         const res = await fetchCanonBooks({ page: nextPage, limit: 24 });
@@ -282,27 +247,17 @@ export default function HomePage() {
         } else {
           setHasMore(false);
         }
-      } else {
-        const subject = subjectFor(selectedCategory);
-        const offset = (nextPage - 1) * 24;
-        const fetched = await fetchBooksBySubject(subject, 24, offset);
-        if (fetched.length > 0) {
-          setBooks((prev) => mergeUnique(prev, fetched));
-          setPage(nextPage);
-        } else {
-          setHasMore(false);
-        }
       }
     } catch (err) {
       // A failed page stops the auto-loader rather than retrying in a hot loop;
-      // changing the search or category starts it again.
+      // changing the search starts it again.
       console.error('Failed to load more books:', err);
       setHasMore(false);
     } finally {
       loadingMoreRef.current = false;
       setIsLoadingMore(false);
     }
-  }, [page, searchQuery, selectedCategory]);
+  }, [page, searchQuery]);
 
   // The trigger reads the newest handler through a ref so the effect below does
   // not need to depend on a function that is recreated every render.
@@ -448,11 +403,16 @@ export default function HomePage() {
 
   const handleResetFilters = () => {
     setSearchQuery('');
-    setSelectedCategory('All');
   };
 
-  // Release the observer when the catalog unmounts.
-  useEffect(() => () => sentinelObserverRef.current?.disconnect(), []);
+  // Release observer and timers when the catalog unmounts.
+  useEffect(() => {
+    return () => {
+      sentinelObserverRef.current?.disconnect();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (prefetchTimerRef.current) clearTimeout(prefetchTimerRef.current);
+    };
+  }, []);
 
   const scrollToTop = () => {
     if (typeof window !== 'undefined') {
@@ -562,7 +522,6 @@ export default function HomePage() {
       <div className="pt-8 sm:pt-10">
         <StorefrontHero
           books={books}
-          selectedCategory={selectedCategory}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
         />
@@ -725,7 +684,7 @@ export default function HomePage() {
                             )}
                           </div>
 
-                          <h3 className="font-serif font-normal text-[#2e261a] text-lg leading-snug line-clamp-1 group-hover:text-amber-200 transition-colors">
+                          <h3 className="font-serif font-normal text-[#2e261a] text-lg leading-snug line-clamp-1 group-hover:text-amber-800 transition-colors">
                             {book.title}
                           </h3>
                           <p className="text-xs text-neutral-400 mt-0.5 font-normal">

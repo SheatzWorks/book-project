@@ -22,9 +22,12 @@ export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const q = searchParams.get('q');
   const subject = searchParams.get('subject');
-  const limit = Math.min(parseInt(searchParams.get('limit') || '24', 10), 100);
-  const offset = parseInt(searchParams.get('offset') || '0', 10);
-  const page = parseInt(searchParams.get('page') || '1', 10);
+  const parsedLimit = parseInt(searchParams.get('limit') || '24', 10);
+  const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(1, parsedLimit), 100) : 24;
+  const parsedOffset = parseInt(searchParams.get('offset') || '0', 10);
+  const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+  const parsedPage = parseInt(searchParams.get('page') || '1', 10);
+  const page = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1;
 
   try {
     if (q && q.trim() !== '') {

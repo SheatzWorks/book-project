@@ -31,6 +31,34 @@ interface InstantSampleReaderProps {
 type ReaderTheme = 'sepia' | 'light' | 'dark' | 'oled';
 type FontFamily = 'serif' | 'sans' | 'mono';
 
+const BOOKMARKS_KEY = 'bibliotheca_bookmarks';
+
+function readBookmarks(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(BOOKMARKS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, number>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeBookmark(bookId: string, pageIndex: number | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const all = readBookmarks();
+    if (pageIndex === null) delete all[bookId];
+    else all[bookId] = pageIndex;
+    window.localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(all));
+  } catch {
+    // Private browsing or quota full.
+  }
+}
+
 export function InstantSampleReader({
   book,
   isOpen,
@@ -44,19 +72,9 @@ export function InstantSampleReader({
   const [theme, setTheme] = useState<ReaderTheme>('sepia');
   const [fontSize, setFontSize] = useState<number>(18);
   const [fontFamily, setFontFamily] = useState<FontFamily>('serif');
-  const [isBookmarked, setIsBookmarked] = useState(false);
+  const [bookmarkedPage, setBookmarkedPage] = useState<number | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-
-  // Save position on page change (debounced)
-  const saveTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-  React.useEffect(() => {
-    if (!book) return;
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => saveReadingPosition(book.id, currentPage), 500);
-    return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    };
-  }, [book, currentPage]);
+  const hasNavigatedRef = useRef(false);
 
   // Mount/exit lifecycle: stays mounted through the exit animation, locks
   // background scroll, and keeps Tab focus inside the reader.
@@ -75,18 +93,52 @@ export function InstantSampleReader({
   const totalPages = pageItems.length;
   const progressPercent = totalPages > 0 ? Math.round(((currentPage + 1) / totalPages) * 100) : 0;
 
+  // Save position on page change only after the user turns a page and real
+  // pages are available, so peeking at a sample never clears a 3D bookmark.
+  const saveTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+  React.useEffect(() => {
+    if (!isOpen || !book || !hasNavigatedRef.current || pageItems.length < 2) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => saveReadingPosition(book.id, currentPage), 500);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [isOpen, book, currentPage, pageItems.length]);
+
+  // Load persisted bookmark and reset navigation flag on book change.
+  useEffect(() => {
+    hasNavigatedRef.current = false;
+    if (!book?.id) return;
+    const t = setTimeout(() => {
+      const saved = readBookmarks()[book.id];
+      setBookmarkedPage(typeof saved === 'number' ? saved : null);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [book?.id]);
+
   // Reset page when book changes without setState in effect
   if (book?.id !== prevBookId) {
     setPrevBookId(book?.id);
     setCurrentPage(0);
-    setIsBookmarked(false);
+    setBookmarkedPage(null);
   }
 
+  const isBookmarked = bookmarkedPage === currentPage;
+
+  const handleToggleBookmark = () => {
+    if (!book) return;
+    const next = isBookmarked ? null : currentPage;
+    setBookmarkedPage(next);
+    writeBookmark(book.id, next);
+  };
+
   const handlePrevPage = React.useCallback(() => {
+    hasNavigatedRef.current = true;
     setCurrentPage((p) => Math.max(0, p - 1));
   }, []);
 
   const handleNextPage = React.useCallback(() => {
+    hasNavigatedRef.current = true;
     setCurrentPage((p) => Math.min(totalPages - 1, p + 1));
   }, [totalPages]);
 
@@ -285,14 +337,14 @@ export function InstantSampleReader({
 
             {/* Bookmark button */}
             <button
-              onClick={() => setIsBookmarked(!isBookmarked)}
+              onClick={handleToggleBookmark}
               className={`p-2 rounded-lg transition-colors cursor-pointer ${
                 isBookmarked
                   ? 'text-amber-500 bg-amber-500/15'
                   : 'opacity-60 hover:opacity-100'
               }`}
-              title="Bookmark this page"
-              aria-label="Bookmark page"
+              title={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+              aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark page'}
             >
               <Bookmark
                 className="w-4 h-4"

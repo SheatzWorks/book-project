@@ -1,15 +1,31 @@
 import type { BookItem } from '@/types/book';
 import { REAL_CURATED_BOOKS } from '@/data/featuredBooks';
-import { queryCanon } from '@/lib/gutenbergCanon';
 
+/**
+ * Resolves a reader route id to a BookItem without pulling the server-only
+ * Gutenberg canon index into the client bundle.
+ */
 export async function resolveBook(id: string): Promise<BookItem | null> {
   const curated = REAL_CURATED_BOOKS.find((b) => b.id === id);
   if (curated) return curated;
-  if (id.startsWith('pg-')) {
-    const n = Number(id.slice(3));
-    const res = await queryCanon({ q: '', page: 1, limit: 2000 });
-    const entry = res.books.find((e) => e.gutenbergId === n);
-    if (entry) return entry;
+
+  const pgMatch = /^pg-(\d+)$/.exec(id);
+  if (pgMatch) {
+    const n = Number(pgMatch[1]);
+    if (!Number.isInteger(n) || n <= 0) return null;
+
+    // Prefer the richer curated record when a curated classic shares this id.
+    const curatedByPg = REAL_CURATED_BOOKS.find((b) => b.gutenbergId === n);
+    if (curatedByPg) return curatedByPg;
+
+    try {
+      const res = await fetch(`/api/canon?id=${n}`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as { books?: BookItem[] };
+      return data.books?.[0] ?? null;
+    } catch {
+      return null;
+    }
   }
   return null;
 }

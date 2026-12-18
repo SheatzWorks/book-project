@@ -37,7 +37,7 @@ import {
   SINGLE_PAGE_MAX_WIDTH,
 } from '@/components/books/OpenBook3D';
 import { useBookVoice } from '@/lib/reader/useBookVoice';
-import { useSpreadSummaries, SUMMARY_CHUNK_PAGES } from '@/lib/reader/useSpreadSummaries';
+import { useSpreadSummaries } from '@/lib/reader/useSpreadSummaries';
 import { loadReadingPosition, saveReadingPosition } from '@/lib/readingProgress';
 import { readReaderHandoff } from '@/lib/readerHandoff';
 
@@ -110,6 +110,13 @@ export default function ReaderShell({ id }: { id: string }) {
   }, []);
 
   const { pages, realPending } = useGutenbergPages(book);
+  const pagesReady =
+    Boolean(book) &&
+    !realPending &&
+    pages.length > 0 &&
+    pages[0]?.chapterHeading !== 'Loading' &&
+    pages[0]?.chapterHeading !== 'Full text unavailable';
+  const [positionRestored, setPositionRestored] = useState(false);
   const total = pages.length;
   // 3D spread shows two facing pages; the single-page stage and the PDF view
   // keep the two-page step in PDF, one page when the 3D stage is narrow.
@@ -132,28 +139,42 @@ export default function ReaderShell({ id }: { id: string }) {
 
   // Resume where this volume was left off (or where a shared link points).
   // Deferred one tick so the effect body never sets state synchronously.
-  const restoredRef = useRef(false);
+  const restoredForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!book || restoredRef.current) return;
-    restoredRef.current = true;
+    if (!book || restoredForRef.current === book.id) return;
+    restoredForRef.current = book.id;
+    const bookId = book.id;
+    let done = false;
     const t = setTimeout(() => {
+      done = true;
       const wanted = Number(new URLSearchParams(window.location.search).get('page'));
       if (Number.isFinite(wanted) && wanted > 1) {
-        setPage(Math.floor(wanted) - 1);
-        return;
+        const target = Math.floor(wanted) - 1;
+        setPage(target);
+        // Forward deep-link target into OpenBook3D (it otherwise boots from
+        // the saved bookmark instead of the query param).
+        setGotoPage((prev) => ({ page: target, nonce: (prev?.nonce ?? 0) + 1 }));
+      } else {
+        const saved = loadReadingPosition(bookId);
+        if (saved > 0) setPage(saved);
       }
-      const saved = loadReadingPosition(book.id);
-      if (saved > 0) setPage(saved);
+      setPositionRestored(true);
     }, 0);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      // Allow React StrictMode's second mount pass to reschedule the restore.
+      if (!done && restoredForRef.current === bookId) {
+        restoredForRef.current = null;
+      }
+    };
   }, [book]);
 
-  // Persist the page being read. Skipped while the text is still a one-page
-  // placeholder — a placeholder would erase the saved bookmark.
+  // Persist the page being read. Skipped while restoring or while the text is
+  // still a one-page placeholder — either would erase the saved bookmark.
   useEffect(() => {
-    if (!book || pages.length < 2) return;
+    if (!book || !positionRestored || pages.length < 2) return;
     saveReadingPosition(book.id, page);
-  }, [book, page, pages.length]);
+  }, [book, page, positionRestored, pages.length]);
 
   // --- navigation ------------------------------------------------------
   // Manual navigation always cancels any pending voice self-advance flag so a
@@ -224,17 +245,35 @@ export default function ReaderShell({ id }: { id: string }) {
   }, [mode, goNext, goPrev]);
 
   // --- voice + summary -------------------------------------------------
-  // Six pages per summary chunk — the same windowed cadence as the voice.
-  const { getSummaryText, prefetchFrom, peekSummaryText, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
+  // Exact displayed spread/page: summaries stream live via SSE and feed
+  // sentences directly into KittenTTS as soon as sentence 1 completes.
+  const {
+    getSummaryText,
+    subscribeSummaryStream,
+    prefetchNext,
+    focusSpread,
+    peekSummaryText,
+    getStreamingText,
+  } = useSpreadSummaries(pages, book, { ready: pagesReady, step: pageStep });
 
   const voice = useBookVoice({
     pages,
     step: pageStep,
     voice: 'expr-voice-3-f',
     speed,
+    subscribeSummaryStream,
+    prefetchNextSummary: prefetchNext,
     getSummaryText,
-    summaryChunkCount,
   });
+
+  // Pre-warm the TTS worker once the book text is ready so the first tap plays faster.
+  const warmVoiceRef = useRef(voice.warm);
+  useEffect(() => {
+    warmVoiceRef.current = voice.warm;
+  });
+  useEffect(() => {
+    if (pagesReady) warmVoiceRef.current();
+  }, [pagesReady]);
 
   // Fill in the manual-navigation flag clearer now that the voice exists.
   useEffect(() => {
@@ -246,21 +285,24 @@ export default function ReaderShell({ id }: { id: string }) {
     if (book) voice.rememberBook(book.id);
   }, [book, voice]);
 
-  // Install the advance callback so the voice can move the visible page.
+  // Install the advance callback so both Full Book and Summary voices keep the
+  // displayed page and summary panel locked to what is being spoken.
   useEffect(() => {
     voice.setOnAdvance((nextPage: number) => {
+      const clamped = Math.min(lastCursor, Math.max(0, nextPage));
       if (mode === '3d') {
-        spreadNavSignal(1);
+        if (clamped === page + pageStep) {
+          spreadNavSignal(1);
+        } else {
+          setGotoPage((prev) => ({ page: clamped, nonce: (prev?.nonce ?? 0) + 1 }));
+        }
       } else {
-        setPage(Math.min(lastCursor, nextPage));
+        setPage(clamped);
       }
     });
-  }, [voice, mode, lastCursor, spreadNavSignal]);
+  }, [voice, mode, lastCursor, page, pageStep, spreadNavSignal]);
 
-  // Keep the voice on the page the reader is actually looking at. When the
-  // page changes by hand (or the 3D volume reports a new cursor) while the
-  // voice is running, snap it to the new page instead of reading the old one.
-  // The voice flags its own auto-advance turns so they are never re-synced.
+  // Keep the voice on the exact displayed page for both Full Book and Summary.
   const voiceSyncRef = useRef(voice.syncTo);
   const consumeRef = useRef(voice.consumeSelfAdvance);
   useEffect(() => {
@@ -272,12 +314,11 @@ export default function ReaderShell({ id }: { id: string }) {
     const prev = lastSyncedPageRef.current;
     lastSyncedPageRef.current = page;
     if (prev === page) return;
-    // A turn caused by the voice's own auto-advance: nothing to do.
     if (consumeRef.current()) return;
     voiceSyncRef.current(page);
   }, [page]);
 
-  // On-demand spread summary for the panel (one chunk at a time).
+  // Real-time spread summary state for the exact displayed page(s).
   const [summaryState, setSummaryState] = useState<{ page: number; text: string; error: string; busy: boolean }>({
     page: -1,
     text: '',
@@ -285,66 +326,93 @@ export default function ReaderShell({ id }: { id: string }) {
     busy: false,
   });
 
-  // Auto-summarize the current chunk when the page changes (like the voice does).
-  // Only triggers when the chunk index actually changes, not on every page flip.
-  // Also kicks off background generation for the chunks ahead, so the next
-  // flips display instantly from cache.
-  const lastSummaryChunkRef = useRef(-1);
-  // Guards against out-of-order resolutions when flipping quickly: only the
-  // newest chunk request is allowed to write into summaryState.
+  const lastSummaryKeyRef = useRef('');
   const summaryReqRef = useRef(0);
-  const currentChunk = Math.floor(page / SUMMARY_CHUNK_PAGES);
+  const currentSpreadKey = `${page}:${pageStep}`;
+  // During incremental Gutenberg pagination (FIRST = 24), a restored bookmark
+  // or deep link can temporarily sit beyond pages.length. Wait until the
+  // displayed page exists before locking lastSummaryKeyRef and fetching.
+  const spreadLoaded = pagesReady && page < pages.length;
   useEffect(() => {
-    if (!book) return;
-    // Always extend the prefetch window from the current chunk, even when the
-    // displayed chunk has not changed (flips within the same chunk).
-    prefetchFrom(currentChunk);
-    if (lastSummaryChunkRef.current === currentChunk) return;
-    lastSummaryChunkRef.current = currentChunk;
-    // Already cached (prefetch won the race): nothing to fetch or show — the
-    // derived summaryText below picks it up synchronously from the cache.
-    if (peekSummaryText(currentChunk) !== undefined) return;
-    const reqId = ++summaryReqRef.current;
+    lastSummaryKeyRef.current = '';
+    return () => {
+      lastSummaryKeyRef.current = '';
+    };
+  }, [book?.id, pagesReady, pageStep]);
 
-    // Defer the busy flag out of the synchronous effect body (the lint rule
-    // forbids cascading setState-in-effect). The microtask still runs before
-    // the browser paints, so the spinner appears with no perceptible delay.
-    const targetChunk = currentChunk;
+  useEffect(() => {
+    if (!book || !spreadLoaded || !positionRestored) return;
+    focusSpread(page);
+    if (lastSummaryKeyRef.current === currentSpreadKey) return;
+    lastSummaryKeyRef.current = currentSpreadKey;
+
+    if (peekSummaryText(page) !== undefined) {
+      summaryReqRef.current++;
+      prefetchNext(page);
+      return;
+    }
+
+    const reqId = ++summaryReqRef.current;
+    const targetPage = page;
+    const targetKey = currentSpreadKey;
     queueMicrotask(() => {
       if (summaryReqRef.current !== reqId) return;
-      setSummaryState({ page, text: '', error: '', busy: true });
+      setSummaryState({ page: targetPage, text: '', error: '', busy: true });
     });
-    getSummaryText(targetChunk)
+
+    subscribeSummaryStream(targetPage).promise
       .then((text) => {
-        if (summaryReqRef.current !== reqId) return; // superseded by a newer flip
-        setSummaryState({ page, text, error: '', busy: false });
+        if (summaryReqRef.current !== reqId) return;
+        setSummaryState({ page: targetPage, text, error: '', busy: false });
+        // Prefetch only the single next spread after the displayed spread completes.
+        prefetchNext(targetPage);
       })
       .catch((err) => {
         if (summaryReqRef.current !== reqId) return;
-        setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false });
+        const msg = err instanceof Error ? err.message : 'Summary unavailable.';
+        if (msg === 'Request cancelled.') {
+          if (lastSummaryKeyRef.current === targetKey) lastSummaryKeyRef.current = '';
+          return;
+        }
+        setSummaryState({ page: targetPage, text: '', error: msg, busy: false });
       });
-  }, [page, book, currentChunk, getSummaryText, prefetchFrom, peekSummaryText]);
+  }, [page, pageStep, currentSpreadKey, book, spreadLoaded, positionRestored, focusSpread, peekSummaryText, subscribeSummaryStream, prefetchNext]);
 
   const summarizeSpread = useCallback(async () => {
-    if (!book) return;
-    const chunkIndex = Math.floor(page / SUMMARY_CHUNK_PAGES);
-    setSummaryState({ page, text: '', error: '', busy: true });
+    if (!book || !pagesReady) return;
+    const reqId = ++summaryReqRef.current;
+    const targetPage = page;
+    setSummaryState({ page: targetPage, text: '', error: '', busy: true });
     try {
-      const text = await getSummaryText(chunkIndex);
-      setSummaryState({ page, text, error: '', busy: false });
-      // Generate only — no autoplay. The "Play Summary" button handles that.
+      const text = await subscribeSummaryStream(targetPage, { retry: true }).promise;
+      if (summaryReqRef.current !== reqId) return;
+      setSummaryState({ page: targetPage, text, error: '', busy: false });
+      prefetchNext(targetPage);
     } catch (err) {
-      setSummaryState({ page, text: '', error: err instanceof Error ? err.message : 'Summary unavailable.', busy: false });
+      if (summaryReqRef.current !== reqId) return;
+      const msg = err instanceof Error ? err.message : 'Summary unavailable.';
+      if (msg === 'Request cancelled.') return;
+      setSummaryState({ page: targetPage, text: '', error: msg, busy: false });
     }
-  }, [book, page, getSummaryText]);
+  }, [book, pagesReady, page, subscribeSummaryStream, prefetchNext]);
 
-  // Derived display: a prefetched (cached) chunk shows instantly with no busy
-  // flash; otherwise fall back to the async summaryState for this chunk.
-  const cachedNow = peekSummaryText(currentChunk);
-  const chunkMatches = Math.floor(summaryState.page / SUMMARY_CHUNK_PAGES) === currentChunk;
-  const summaryText = cachedNow !== undefined ? cachedNow : chunkMatches ? summaryState.text : '';
-  const summaryError = cachedNow !== undefined ? '' : chunkMatches ? summaryState.error : '';
-  const summaryBusy = cachedNow === undefined && chunkMatches && summaryState.busy;
+  // Derived display: cached -> live streaming tokens -> settled async state.
+  const cachedNow = peekSummaryText(page);
+  const streamingNow = getStreamingText(page);
+  const pageMatches = summaryState.page === page;
+  const summaryText =
+    cachedNow !== undefined
+      ? cachedNow
+      : streamingNow
+        ? streamingNow
+        : pageMatches
+          ? summaryState.text
+          : '';
+  const summaryError = cachedNow !== undefined ? '' : pageMatches ? summaryState.error : '';
+  const summaryBusy =
+    cachedNow === undefined &&
+    !streamingNow &&
+    ((pageMatches && summaryState.busy) || (spreadLoaded && positionRestored && !pageMatches && !summaryError));
 
   const chapters = useMemo(
     () =>
@@ -540,7 +608,7 @@ export default function ReaderShell({ id }: { id: string }) {
                   </p>
                   <button
                     onClick={summarizeSpread}
-                    disabled={summaryBusy || !pages[page]}
+                    disabled={summaryBusy || !pagesReady}
                     className="self-start inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500 text-white text-xs font-medium hover:bg-amber-600 disabled:opacity-50 cursor-pointer"
                   >
                     {summaryBusy ? (
@@ -625,14 +693,19 @@ export default function ReaderShell({ id }: { id: string }) {
       {/* bottom bar — playback and the page-changing strip, in their own space */}
       <footer className="h-16 shrink-0 border-t border-[#e3d8c1] bg-[#fbf7ec] flex items-center gap-3 px-4 overflow-x-auto">
         <button
-          onClick={() => voice.toggle('full')}
+          onClick={() => voice.toggle('full', page)}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-amber-500 text-white hover:bg-amber-600 cursor-pointer disabled:opacity-60 text-sm font-medium"
-          aria-label={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause the reading voice' : 'Listen to this book'}
-          disabled={voice.state.status === 'preparing' && voice.state.program !== 'full'}
+          aria-label={
+            voice.state.program === 'full' &&
+            (voice.state.status === 'speaking' || voice.state.status === 'preparing')
+              ? 'Pause the reading voice'
+              : 'Listen to this book'
+          }
+          disabled={!pagesReady}
         >
           {voice.state.status === 'preparing' && voice.state.program === 'full' ? (
             <Loader2 className="w-4 h-4 animate-spin" />
-          ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
+          ) : voice.state.program === 'full' && voice.state.status === 'speaking' ? (
             <Pause className="w-4 h-4" />
           ) : (
             <Play className="w-4 h-4" />
@@ -640,20 +713,30 @@ export default function ReaderShell({ id }: { id: string }) {
           <span>Full Book</span>
         </button>
         <button
-          onClick={() => voice.toggle('summary')}
+          onClick={() => voice.toggle('summary', page)}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500 text-white hover:bg-blue-600 cursor-pointer disabled:opacity-60 text-sm font-medium"
-          aria-label={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause the summary voice' : 'Listen to the summary'}
-          disabled={voice.state.status === 'preparing' && voice.state.program !== 'summary'}
+          aria-label={
+            voice.state.program === 'summary' &&
+            (voice.state.status === 'speaking' || voice.state.status === 'preparing')
+              ? 'Pause the summary voice'
+              : 'Listen to the summary'
+          }
+          disabled={!pagesReady}
         >
           {voice.state.status === 'preparing' && voice.state.program === 'summary' ? (
             <Loader2 className="w-4 h-4 animate-spin" />
-          ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
+          ) : voice.state.program === 'summary' && voice.state.status === 'speaking' ? (
             <Pause className="w-4 h-4" />
           ) : (
             <Volume2 className="w-4 h-4" />
           )}
           <span>Summary</span>
         </button>
+        {voice.state.error && (
+          <span role="alert" className="text-xs text-red-700 truncate max-w-[220px]" title={voice.state.error}>
+            {voice.state.error}
+          </span>
+        )}
         <Volume2 className="w-4 h-4 opacity-70 shrink-0" />
         <input
           type="range"

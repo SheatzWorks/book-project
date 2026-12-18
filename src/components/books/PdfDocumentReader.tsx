@@ -22,7 +22,6 @@ import {
   Square,
   List,
   Play,
-  Pause,
   Volume2,
   Loader2,
 } from 'lucide-react';
@@ -73,19 +72,35 @@ export function PdfDocumentReader({
 
   // Real full text for Project Gutenberg volumes; generated archival
   // pages otherwise (or while the full text is still loading).
-  const { pages } = useGutenbergPages(book);
+  const { pages, realPending } = useGutenbergPages(book);
+  const pagesReady =
+    Boolean(book) &&
+    !realPending &&
+    pages.length > 0 &&
+    pages[0]?.chapterHeading !== 'Loading' &&
+    pages[0]?.chapterHeading !== 'Full text unavailable';
 
-  // Audio: the same windowed, resumable voice engine as the full reader —
-  // full book and summary programs, both reading two-page spreads.
-  const { getSummaryText, chunkCount: summaryChunkCount } = useSpreadSummaries(pages, book);
+  const pdfStep = viewMode === 'double' ? 2 : 1;
+  const { getSummaryText, subscribeSummaryStream, prefetchNext } = useSpreadSummaries(pages, book, {
+    ready: pagesReady,
+    step: pdfStep,
+  });
   const voice = useBookVoice({
     pages,
-    step: viewMode === 'double' ? 2 : 1,
+    step: pdfStep,
     voice: 'expr-voice-3-f',
     speed: 1,
+    subscribeSummaryStream,
+    prefetchNextSummary: prefetchNext,
     getSummaryText,
-    summaryChunkCount,
   });
+  const warmVoiceRef = React.useRef(voice.warm);
+  React.useEffect(() => {
+    warmVoiceRef.current = voice.warm;
+  });
+  React.useEffect(() => {
+    if (isOpen && pagesReady) warmVoiceRef.current();
+  }, [isOpen, pagesReady]);
   React.useEffect(() => {
     if (book) voice.rememberBook(book.id);
   }, [book, voice]);
@@ -96,8 +111,17 @@ export function PdfDocumentReader({
     });
   }, [voice]);
 
-  // Keep the voice on the page being read: manual turns snap it to the new
-  // page; turns caused by the voice's own auto-advance are ignored.
+  // Stop audio immediately when the modal closes (the component stays mounted
+  // for exit transitions).
+  const voiceStopRef = React.useRef(voice.stop);
+  React.useEffect(() => {
+    voiceStopRef.current = voice.stop;
+  });
+  React.useEffect(() => {
+    if (!isOpen) voiceStopRef.current();
+  }, [isOpen]);
+
+  // Keep the voice on the exact displayed page for both Full Book and Summary.
   const voiceSyncRef = React.useRef(voice.syncTo);
   const consumeRef = React.useRef(voice.consumeSelfAdvance);
   const clearFlagRef = React.useRef(voice.clearSelfAdvance);
@@ -112,42 +136,39 @@ export function PdfDocumentReader({
     lastPdfPageRef.current = currentPage;
     if (prev === currentPage) return;
     if (consumeRef.current()) return;
-    // The voice counts pages from 0; the PDF reader counts from 1.
-    voiceSyncRef.current(currentPage - 1);
+    voiceSyncRef.current(Math.max(0, currentPage - 1));
   }, [currentPage]);
 
   const totalPages = pages.length;
   const pdfUrl = book ? getBookPdfUrl(book) : '#';
 
-  // Load saved position once per book (deferred so the effect body never sets
-  // state synchronously)
+  // Load saved 0-based position once per book (deferred so the effect body
+  // never sets state synchronously; render-phase reset clears the flag when
+  // book.id changes).
   React.useEffect(() => {
     if (book?.id && !hasRestoredPosition) {
       const t = setTimeout(() => {
-        setCurrentPage(loadReadingPosition(book.id) || 1);
+        const saved = loadReadingPosition(book.id);
+        setCurrentPage(saved + 1);
         setHasRestoredPosition(true);
       }, 0);
       return () => clearTimeout(t);
     }
   }, [book?.id, hasRestoredPosition]);
 
-  // Reset on book change (deferred so the effect body never sets
-  // state synchronously)
-  React.useEffect(() => {
-    const t = setTimeout(() => setHasRestoredPosition(false), 0);
-    return () => clearTimeout(t);
-  }, [book?.id]);
-
-  // Save position on page change (debounced)
+  // Save 0-based position on page change (debounced), matching the 3D reader.
   const saveTimerRef = React.useRef<NodeJS.Timeout | null>(null);
   React.useEffect(() => {
-    if (!book) return;
+    if (!book || !isOpen || !hasRestoredPosition || pages.length < 2) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => saveReadingPosition(book.id, currentPage), 500);
+    saveTimerRef.current = setTimeout(
+      () => saveReadingPosition(book.id, Math.max(0, currentPage - 1)),
+      500
+    );
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [book, currentPage]);
+  }, [book, isOpen, hasRestoredPosition, pages.length, currentPage]);
 
 
   // Reset page when book changes (render-phase, no useEffect needed)
@@ -471,14 +492,19 @@ export function PdfDocumentReader({
         {/* Left: Audio controls + Quick Switcher to 3D */}
         <div className="flex items-center gap-2">
           <button
-            onClick={() => voice.toggle('full')}
+            onClick={() => voice.toggle('full', Math.max(0, currentPage - 1))}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-            title={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause reading' : 'Read this book aloud (resumes where you left off)'}
-            disabled={voice.state.status === 'preparing' && voice.state.program !== 'full'}
+            title={
+              voice.state.program === 'full' &&
+              (voice.state.status === 'speaking' || voice.state.status === 'preparing')
+                ? 'Pause reading'
+                : 'Read this book aloud from the displayed page'
+            }
+            disabled={!pagesReady}
           >
             {voice.state.status === 'preparing' && voice.state.program === 'full' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
+            ) : voice.state.program === 'full' && voice.state.status === 'speaking' ? (
               <Square className="w-3.5 h-3.5" />
             ) : (
               <Play className="w-3.5 h-3.5" />
@@ -486,20 +512,30 @@ export function PdfDocumentReader({
             <span className="hidden sm:inline">{voice.state.status === 'paused' && voice.state.program === 'full' ? 'Resume' : 'Full Book'}</span>
           </button>
           <button
-            onClick={() => voice.toggle('summary')}
+            onClick={() => voice.toggle('summary', Math.max(0, currentPage - 1))}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500 hover:bg-blue-600 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-            title={voice.state.status === 'speaking' || voice.state.status === 'preparing' ? 'Pause summary reading' : 'Listen to the summary (generates it first)'}
-            disabled={voice.state.status === 'preparing' && voice.state.program !== 'summary'}
+            title={
+              voice.state.program === 'summary' &&
+              (voice.state.status === 'speaking' || voice.state.status === 'preparing')
+                ? 'Pause summary reading'
+                : 'Listen to the summary of the displayed pages'
+            }
+            disabled={!pagesReady}
           >
             {voice.state.status === 'preparing' && voice.state.program === 'summary' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : voice.state.status === 'speaking' || voice.state.status === 'preparing' ? (
+            ) : voice.state.program === 'summary' && voice.state.status === 'speaking' ? (
               <Square className="w-3.5 h-3.5" />
             ) : (
               <Volume2 className="w-3.5 h-3.5" />
             )}
             <span className="hidden sm:inline">{voice.state.status === 'paused' && voice.state.program === 'summary' ? 'Resume' : 'Summary'}</span>
           </button>
+          {voice.state.error && (
+            <span role="alert" className="text-[11px] text-red-700 truncate max-w-[160px]" title={voice.state.error}>
+              {voice.state.error}
+            </span>
+          )}
           {onSwitchTo3D && (
             <button
               onClick={() => {
@@ -535,6 +571,7 @@ export function PdfDocumentReader({
               onChange={(e) => {
                 const val = parseInt(e.target.value, 10);
                 if (!isNaN(val) && val >= 1 && val <= totalPages) {
+                  clearFlagRef.current();
                   setCurrentPage(val);
                 }
               }}

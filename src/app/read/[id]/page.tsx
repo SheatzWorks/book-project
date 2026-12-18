@@ -4,5 +4,6 @@ import ReaderShell from '@/components/reader/ReaderShell';
 
 export default function ReadPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  return <ReaderShell id={decodeURIComponent(id)} />;
+  const decodedId = decodeURIComponent(id);
+  return <ReaderShell key={decodedId} id={decodedId} />;
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { useEffect } from 'react';
+
 export default function Error({
   error,
   reset,
@@ -7,6 +9,9 @@ export default function Error({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    console.error('Reading room error:', error);
+  }, [error]);
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[#f7f2e7] text-[#2e261a] p-8 text-center">
       <h1 className="font-serif text-2xl">Something went wrong</h1>

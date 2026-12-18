@@ -29,7 +29,13 @@ export function readReaderHandoff(id: string): BookItem | null {
     const raw = window.sessionStorage.getItem(HANDOFF_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as BookItem;
-    if (parsed && parsed.id === id && typeof parsed.title === 'string') return parsed;
+    if (
+      parsed &&
+      typeof parsed.title === 'string' &&
+      (parsed.id === id || readerIdFor(parsed) === id)
+    ) {
+      return parsed;
+    }
     return null;
   } catch {
     return null;

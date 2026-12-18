@@ -106,8 +106,3 @@ export async function writeCachedText(id: number, text: string): Promise<void> {
     // Quota exceeded / storage disabled — the reader still works.
   }
 }
-
-/** Drops every stored volume (used when the cache format changes). */
-export async function clearCachedTexts(): Promise<void> {
-  await withStore('readwrite', (store) => store.clear());
-}

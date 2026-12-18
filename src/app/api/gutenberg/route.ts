@@ -16,6 +16,11 @@ const hits = new Map<string, { n: number; t: number }>();
 
 function limited(ip: string) {
   const now = Date.now();
+  if (hits.size > 500) {
+    for (const [k, v] of hits.entries()) {
+      if (now - v.t > 60_000) hits.delete(k);
+    }
+  }
   const e = hits.get(ip);
   if (!e || now - e.t > 60_000) {
     hits.set(ip, { n: 1, t: now });

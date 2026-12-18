@@ -11,7 +11,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Sparkles, Square, Volume2, X, Loader2 } from 'lucide-react';
 import type { BookItem } from '@/types/book';
-import { summarizeBookChunks } from '@/lib/ai/nimSummary';
+import { summarizeChunkStream } from '@/lib/ai/nimSummary';
 import { useGutenbergPages } from '@/lib/useGutenbergPages';
 import { getKittenVoice } from '@/lib/ai/kittenClient';
 import { readSummary, writeSummary } from '@/lib/ai/summaryCache';
@@ -23,6 +23,8 @@ interface AISummaryPanelProps {
 
 type Phase = 'idle' | 'preparing' | 'generating' | 'done' | 'error';
 type VoiceState = 'idle' | 'preparing' | 'speaking';
+
+const OPENING_PAGES = 2;
 
 export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
   const [phase, setPhase] = useState<Phase>('idle');
@@ -38,9 +40,13 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
   const mounted = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
 
-  const { pages } = useGutenbergPages(book);
+  const { pages, realPending } = useGutenbergPages(book);
   const totalPages = pages.length;
-  const chunkCount = Math.max(1, Math.ceil(totalPages / 6));
+  const pagesReady =
+    !realPending &&
+    totalPages >= 2 &&
+    pages[0]?.chapterHeading !== 'Loading' &&
+    pages[0]?.chapterHeading !== 'Full text unavailable';
 
   // Load cached summary on book change
   useEffect(() => {
@@ -85,47 +91,73 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
     setPhase('preparing');
     setIsStreaming(false);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
-      if (totalPages < 2) throw new Error('The full text is not available for this volume yet.');
+      if (!pagesReady) throw new Error('The full text is not available for this volume yet.');
 
       setPhase('generating');
       setIsStreaming(true);
 
-      const controller = new AbortController();
-      abortRef.current = controller;
+      const opener = pages
+        .slice(0, OPENING_PAGES)
+        .map((p) => (p.paragraphs ?? []).join(' ').trim())
+        .filter(Boolean)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!opener) throw new Error('The full text is not available for this volume yet.');
 
-      let last = '';
-      let done = 0;
-      for await (const chunk of summarizeBookChunks(
-        pages,
-        { title: book.title, author: book.author },
-        { chunkPages: 6, signal: controller.signal }
-      )) {
-        if (!mounted.current) break;
-        done += 1;
-        last = chunk.text;
-        setStreamingSummary(last);
-        setProgress({ done, total: chunkCount });
-      }
+      // Stream the opening passage live so words appear within ~300 ms.
+      const combined = await summarizeChunkStream({
+        title: book.title,
+        author: book.author,
+        chunk: opener.slice(0, 9000),
+        priority: 'high',
+        signal: controller.signal,
+        onDelta: (_delta, accumulated) => {
+          if (!mounted.current || controller.signal.aborted) return;
+          setStreamingSummary(accumulated);
+          setProgress({ done: 1, total: 1 });
+        },
+      });
 
-      if (!mounted.current) return;
-      if (!last) throw new Error('The summarizer returned an empty summary. Try again.');
+      if (!mounted.current || controller.signal.aborted) return;
+      if (!combined) throw new Error('The summarizer returned an empty summary. Try again.');
 
-      writeSummary(book.id, last);
-      setSummary(last);
+      writeSummary(book.id, combined);
+      setSummary(combined);
       setStreamingSummary('');
       setPhase('done');
       setIsStreaming(false);
     } catch (err) {
       if (!mounted.current) return;
-      if ((err as Error)?.name === 'AbortError') return;
+      // nimSummary converts AbortError into SummaryApiError, so check the
+      // signal directly; handleStopGenerate owns the resulting UI state.
+      if (controller.signal.aborted || (err as Error)?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'The summary could not be generated.');
       setPhase('error');
       setIsStreaming(false);
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       if (mounted.current) setProgress(null);
     }
-  }, [book, busy, pages, totalPages, chunkCount]);
+  }, [book, busy, pages, pagesReady]);
+
+  const handleStopGenerate = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsStreaming(false);
+    setProgress(null);
+    if (streamingSummary) {
+      setSummary(streamingSummary);
+      setStreamingSummary('');
+      setPhase('done');
+    } else {
+      setPhase('idle');
+    }
+  }, [streamingSummary]);
 
   const handleVoice = useCallback(async () => {
     const client = getKittenVoice();
@@ -144,7 +176,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
     setVoiceState('preparing');
     setTtsStreaming(true);
 
-    const handle = client.speakStream(textToSpeak, {
+    const handle = client.speak(textToSpeak, {
       onProgress: (progress) => {
         if (mounted.current) setVoiceProgress(progress);
       },
@@ -210,8 +242,8 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       <div className="flex flex-col gap-2" aria-live="polite">
         {phase === 'idle' && !summary && (
           <p className="text-xs leading-relaxed text-neutral-600">
-            A literary summary written by Nemotron 3.5 Lightning (NVIDIA NIM), six pages at
-            a time, and read aloud by Kitten TTS on this device.
+            A real-time summary of the opening spread (pages 1–{OPENING_PAGES}),
+            streamed by Nemotron 3.5 Lightning (NVIDIA NIM) and read aloud by Kitten TTS on this device.
           </p>
         )}
 
@@ -222,7 +254,7 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
           </div>
         )}
 
-        {phase === 'generating' && (
+        {phase === 'generating' && !displayText && (
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 text-xs text-neutral-600">
               <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-600 border-t-transparent" />
@@ -260,20 +292,28 @@ export function AISummaryPanel({ book, onClose }: AISummaryPanelProps) {
       </div>
 
       <div className="flex items-center gap-2 border-t border-black/5 pt-2.5">
-        <button
-          onClick={handleGenerate}
-          disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-600/30 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-800 transition-all hover:bg-amber-500/25 active:scale-95 disabled:cursor-wait disabled:opacity-60 cursor-pointer"
-        >
-          {busy ? (
-            <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-700 border-t-transparent" />
-          ) : summary ? (
-            <RefreshCw className="h-3.5 w-3.5" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" />
-          )}
-          <span>{busy ? 'Working…' : summary ? 'Regenerate' : 'Summarize'}</span>
-        </button>
+        {busy ? (
+          <button
+            onClick={handleStopGenerate}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-600/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-800 transition-all hover:bg-red-500/20 active:scale-95 cursor-pointer"
+          >
+            <Square className="h-3 w-3" />
+            <span>Stop</span>
+          </button>
+        ) : (
+          <button
+            onClick={handleGenerate}
+            disabled={!pagesReady}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-600/30 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-800 transition-all hover:bg-amber-500/25 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+          >
+            {summary ? (
+              <RefreshCw className="h-3.5 w-3.5" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>{summary ? 'Regenerate' : 'Summarize'}</span>
+          </button>
+        )}
 
         <button
           onClick={handleVoice}

@@ -266,7 +266,7 @@ export function createSpineTexture(book: BookItem): THREE.CanvasTexture {
     ctx.font = '900 16px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('K', 128, 880);
+    ctx.fillText('B', 128, 880);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -308,11 +308,12 @@ export function createBackCoverTexture(book: BookItem): THREE.CanvasTexture {
     ctx.fillStyle = '#e9dcc4';
     ctx.font = 'italic 26px Georgia, serif';
     ctx.textAlign = 'center';
-    wrapText(ctx, desc, 60, 250, 470, 34);
+    wrapText(ctx, desc, 300, 250, 470, 34);
 
     ctx.fillStyle = '#d9b878';
     ctx.font = '20px Georgia, serif';
-    ctx.fillText(book.gutenbergId ? 'Source: Project Gutenberg' : 'Source: Open Library', 60, 760);
+    ctx.textAlign = 'left';
+    ctx.fillText(book.gutenbergId ? 'Source: Project Gutenberg' : 'Source: Open Library', 60, 742);
 
     // ISBN if available
     if (book.isbn) {
@@ -463,7 +464,11 @@ export function createOpenPageTexture(
   )}`;
   const cacheKey = `open-page-${book.id}-${safePage.pageNumber}-${isLeftPage ? 'L' : 'R'}-${contentSignature}`;
   if (textureCache.has(cacheKey)) {
-    return textureCache.get(cacheKey)!;
+    const hit = textureCache.get(cacheKey)!;
+    // Refresh insertion order so eviction drops the least-recently-used page.
+    textureCache.delete(cacheKey);
+    textureCache.set(cacheKey, hit);
+    return hit;
   }
 
   if (typeof window === 'undefined' || typeof document === 'undefined') {

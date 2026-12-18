@@ -11,8 +11,8 @@ export interface CachedSummary {
   createdAt: number;
 }
 
-// v4: full-text only path, no source tracking
-const STORAGE_KEY = 'bibliotheca:ai-summaries:v4';
+// v5: flushed stale canned front-matter summaries from earlier prompt
+const STORAGE_KEY = 'bibliotheca:ai-summaries:v5';
 const MAX_ENTRIES = 150;
 
 type SummaryMap = Record<string, CachedSummary>;
@@ -74,14 +74,4 @@ export function writeSummary(bookId: string, text: string): void {
   }
 
   writeAll(map);
-}
-
-export function clearSummaries(): void {
-  const store = storage();
-  if (!store) return;
-  try {
-    store.removeItem(STORAGE_KEY);
-  } catch {
-    // Nothing to do.
-  }
 }
